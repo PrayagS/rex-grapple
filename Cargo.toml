@@ -1,6 +1,6 @@
 [package]
 name = "rex-grapple"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Fast single-binary viewport hints, 2-char leap, and fzf fuzzy extraction for Rex"
 
