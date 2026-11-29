@@ -4,14 +4,13 @@ use crate::rex::RexClient;
 use crate::screen::ScreenGrid;
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
-use crossterm::style::{Attribute, Color, ResetColor, SetAttribute, SetForegroundColor};
+use crossterm::style::{Attribute, Color, SetAttribute, SetForegroundColor};
 use crossterm::terminal::{
-    self, disable_raw_mode, enable_raw_mode, Clear, ClearType, EnterAlternateScreen,
-    LeaveAlternateScreen,
+    self, disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use crossterm::QueueableCommand;
 use std::io::{self, Write};
-use std::time::{Duration, Instant};
+use unicode_width::UnicodeWidthChar;
 
 const ALPHABET: &[char] = &[
     'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'q', 'w', 'e', 'r', 'u', 'i', 'o', 'p', 'z', 'x',
@@ -136,6 +135,12 @@ fn load_panes(rex: &RexClient, cfg: &HintsConfig) -> Result<Vec<PaneView>, Strin
     }])
 }
 
+fn backdrop_rows(term_rows: u16) -> u16 {
+    // Reserve a divider and HUD footer, or only the footer on tiny panes.
+    let footer_rows = if term_rows >= 4 { 2 } else { 1 };
+    term_rows.saturating_sub(footer_rows)
+}
+
 fn compute_viewports(panes: &[PaneView], term_cols: u16, avail_rows: u16) -> Vec<PaneViewport> {
     let multi = panes.len() > 1;
     panes
@@ -180,15 +185,10 @@ fn compute_viewports(panes: &[PaneView], term_cols: u16, avail_rows: u16) -> Vec
 pub fn run_hints(rex: &RexClient, cfg: HintsConfig) -> Result<(), String> {
     let panes = load_panes(rex, &cfg)?;
 
-    let mut stdout = io::stdout();
     enable_raw_mode().map_err(|e| e.to_string())?;
-    let _ = stdout
-        .queue(EnterAlternateScreen)
-        .and_then(|s| s.queue(Hide));
-    let _ = stdout.flush();
-
     let result = run_tui_loop(&panes, &cfg);
 
+    let mut stdout = io::stdout();
     let _ = stdout
         .queue(Show)
         .and_then(|s| s.queue(LeaveAlternateScreen));
@@ -279,21 +279,6 @@ fn run_tui_loop(
     panes: &[PaneView],
     cfg: &HintsConfig,
 ) -> Result<Option<(PickAction, usize, HintMatch)>, String> {
-    // Wait briefly if Rex hasn't delivered the float's resized dimensions yet.
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(120) {
-        if let Ok((c, r)) = terminal::size() {
-            if c != 80 || r != 24 {
-                break;
-            }
-        }
-        if event::poll(Duration::from_millis(15)).unwrap_or(false) {
-            if let Ok(Event::Resize(_, _)) = event::read() {
-                break;
-            }
-        }
-    }
-
     let mut leap_pair: Option<(char, char)> = None;
     let mut phase = match cfg.mode {
         HintMode::Viewport => Phase::SelectHint {
@@ -304,25 +289,35 @@ fn run_tui_loop(
 
     let (mut term_cols, mut term_rows) =
         terminal::size().unwrap_or((panes[0].grid.cols, panes[0].grid.rows));
-    // Reserve 2 bottom rows for the hairline divider + HUD footer (or 1 on tiny panes).
-    let footer_rows: u16 = if term_rows >= 4 { 2 } else { 1 };
-    let mut avail_rows = term_rows.saturating_sub(footer_rows).max(1);
-    let mut viewports = compute_viewports(panes, term_cols, avail_rows);
+    let mut viewports = compute_viewports(panes, term_cols, backdrop_rows(term_rows));
     let mut items = build_labeled(panes, &viewports, cfg.mode, leap_pair);
+    // Write the first frame with the alternate-screen switch, at the current
+    // size. A later resize just redraws the already populated overlay.
+    let mut frame = Vec::new();
+    frame.queue(EnterAlternateScreen).ok();
+    let mut first_frame = true;
 
     loop {
         render_frame(
-            panes, &viewports, &items, &phase, cfg.mode, term_cols, term_rows,
-        )?;
+            &mut frame, panes, &viewports, &items, &phase, cfg.mode, term_cols, term_rows,
+        );
+        if first_frame {
+            frame.queue(Hide).ok();
+            first_frame = false;
+        }
+        {
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(&frame).map_err(|e| e.to_string())?;
+            stdout.flush().map_err(|e| e.to_string())?;
+        }
+        frame.clear();
 
         let ev = event::read().map_err(|e| e.to_string())?;
         match ev {
             Event::Resize(c, r) => {
                 term_cols = c;
                 term_rows = r;
-                let footer_rows: u16 = if term_rows >= 4 { 2 } else { 1 };
-                avail_rows = term_rows.saturating_sub(footer_rows).max(1);
-                viewports = compute_viewports(panes, term_cols, avail_rows);
+                viewports = compute_viewports(panes, term_cols, backdrop_rows(term_rows));
                 items = build_labeled(panes, &viewports, cfg.mode, leap_pair);
             }
             Event::Key(KeyEvent {
@@ -452,8 +447,71 @@ fn token_style(kind: TokenKind) -> (Option<Color>, bool) {
     }
 }
 
+fn clip_to_columns(text: &str, max_cols: usize) -> (&str, usize) {
+    let mut cols = 0;
+    for (i, ch) in text.char_indices() {
+        let width = ch.width().unwrap_or(0);
+        if cols + width > max_cols {
+            return (&text[..i], cols);
+        }
+        cols += width;
+    }
+    (text, cols)
+}
+
+fn write_spaces(out: &mut Vec<u8>, count: u16) {
+    out.resize(out.len() + usize::from(count), b' ');
+}
+
+fn write_backdrop(
+    out: &mut Vec<u8>,
+    panes: &[PaneView],
+    viewports: &[PaneViewport],
+    cols: u16,
+    rows: u16,
+) {
+    let mut panes: Vec<_> = panes.iter().zip(viewports).collect();
+    panes.sort_unstable_by_key(|(_, vp)| vp.seam_x.unwrap_or(vp.x0));
+
+    out.queue(SetAttribute(Attribute::Reset)).ok();
+    out.queue(SetAttribute(Attribute::Dim)).ok();
+    for row in 0..rows {
+        out.queue(MoveTo(0, row)).ok();
+        let mut end = 0;
+        for (pane, vp) in &panes {
+            if row < vp.seam_y.unwrap_or(vp.y0) || row >= vp.y0 + vp.h {
+                continue;
+            }
+            let start = vp.seam_x.unwrap_or(vp.x0);
+            if start < end {
+                out.queue(MoveTo(start, row)).ok();
+            } else {
+                write_spaces(out, start - end);
+            }
+            if vp.seam_y == Some(row) {
+                for _ in start..vp.x0 + vp.w {
+                    out.extend_from_slice("─".as_bytes());
+                }
+            } else {
+                if vp.seam_x.is_some() {
+                    out.extend_from_slice("│".as_bytes());
+                }
+                let src = usize::from(vp.row_offset + (row - vp.y0));
+                let line = pane.grid.visual_rows.get(src).map_or("", String::as_str);
+                let (text, used) = clip_to_columns(line, usize::from(vp.w));
+                out.extend_from_slice(text.as_bytes());
+                write_spaces(out, vp.w - used as u16);
+            }
+            end = vp.x0 + vp.w;
+        }
+        write_spaces(out, cols.saturating_sub(end));
+    }
+    out.queue(SetAttribute(Attribute::Reset)).ok();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_frame(
+    out: &mut Vec<u8>,
     panes: &[PaneView],
     viewports: &[PaneViewport],
     items: &[LabeledMatch],
@@ -461,41 +519,9 @@ fn render_frame(
     mode: HintMode,
     term_cols: u16,
     term_rows: u16,
-) -> Result<(), String> {
-    let mut out = io::stdout();
-    out.queue(Clear(ClearType::All))
-        .map_err(|e| e.to_string())?;
-
-    // 1. Draw dimmed underlying terminal text for each pane (+ split seams for multi-pane windows).
-    out.queue(ResetColor).ok();
-    out.queue(SetAttribute(Attribute::Dim)).ok();
-    for (pane, vp) in panes.iter().zip(viewports) {
-        if let Some(sx) = vp.seam_x {
-            let start_y = vp.seam_y.unwrap_or(vp.y0);
-            let end_y = vp.y0.saturating_add(vp.h);
-            for y in start_y..end_y {
-                out.queue(MoveTo(sx, y)).ok();
-                let _ = write!(out, "│");
-            }
-        }
-        if let Some(sy) = vp.seam_y {
-            let start_x = vp.seam_x.unwrap_or(vp.x0);
-            let end_x = vp.x0.saturating_add(vp.w);
-            if end_x > start_x {
-                out.queue(MoveTo(start_x, sy)).ok();
-                let _ = write!(out, "{}", "─".repeat((end_x - start_x) as usize));
-            }
-        }
-        for display_r in 0..vp.h {
-            let src_r = vp.row_offset + display_r;
-            if let Some(line) = pane.grid.visual_rows.get(src_r as usize) {
-                out.queue(MoveTo(vp.x0, vp.y0 + display_r)).ok();
-                let truncated: String = line.chars().take(vp.w as usize).collect();
-                let _ = write!(out, "{truncated}");
-            }
-        }
-    }
-    out.queue(SetAttribute(Attribute::Reset)).ok();
+) {
+    // Replace the backdrop (including gaps) in place instead of blanking the overlay.
+    write_backdrop(out, panes, viewports, term_cols, backdrop_rows(term_rows));
 
     // 2. Draw semantic-colored tokens & coral reverse hint badges.
     match phase {
@@ -623,17 +649,16 @@ fn render_frame(
     let max_cols = term_cols as usize;
     let mut used = 0usize;
 
-    let write_seg = |out: &mut io::Stdout, used: &mut usize, text: &str| {
+    let write_seg = |out: &mut Vec<u8>, used: &mut usize, text: &str| {
         if *used >= max_cols {
             return;
         }
-        let rem = max_cols - *used;
-        let clipped: String = text.chars().take(rem).collect();
-        *used += clipped.chars().count();
-        let _ = write!(out, "{clipped}");
+        let (clipped, cols) = clip_to_columns(text, max_cols - *used);
+        *used += cols;
+        out.extend_from_slice(clipped.as_bytes());
     };
 
-    let write_pill = |out: &mut io::Stdout, used: &mut usize, label: &str| {
+    let write_pill = |out: &mut Vec<u8>, used: &mut usize, label: &str| {
         out.queue(SetForegroundColor(Color::DarkRed)).ok();
         out.queue(SetAttribute(Attribute::Bold)).ok();
         out.queue(SetAttribute(Attribute::Reverse)).ok();
@@ -641,7 +666,7 @@ fn render_frame(
         out.queue(SetAttribute(Attribute::Reset)).ok();
     };
 
-    let write_key = |out: &mut io::Stdout, used: &mut usize, key: &str, desc: &str| {
+    let write_key = |out: &mut Vec<u8>, used: &mut usize, key: &str, desc: &str| {
         out.queue(SetForegroundColor(Color::DarkYellow)).ok();
         out.queue(SetAttribute(Attribute::Bold)).ok();
         write_seg(out, used, key);
@@ -650,36 +675,36 @@ fn render_frame(
         write_seg(out, used, desc);
     };
 
-    let write_sep = |out: &mut io::Stdout, used: &mut usize| {
+    let write_sep = |out: &mut Vec<u8>, used: &mut usize| {
         out.queue(SetAttribute(Attribute::Dim)).ok();
         write_seg(out, used, " · ");
         out.queue(SetAttribute(Attribute::Reset)).ok();
     };
 
-    write_seg(&mut out, &mut used, " ");
+    write_seg(out, &mut used, " ");
     match phase {
         Phase::WaitLeapChar1 {
             no_match: Some(pair),
         } => {
-            write_pill(&mut out, &mut used, " LEAP ");
-            write_seg(&mut out, &mut used, " ");
+            write_pill(out, &mut used, " LEAP ");
+            write_seg(out, &mut used, " ");
             out.queue(SetForegroundColor(Color::DarkRed)).ok();
-            write_seg(&mut out, &mut used, &format!("no match \"{pair}\""));
+            write_seg(out, &mut used, &format!("no match \"{pair}\""));
             out.queue(SetAttribute(Attribute::Reset)).ok();
-            write_sep(&mut out, &mut used);
-            write_key(&mut out, &mut used, "2 chars", "(smartcase)");
+            write_sep(out, &mut used);
+            write_key(out, &mut used, "2 chars", "(smartcase)");
         }
         Phase::WaitLeapChar1 { no_match: None } => {
-            write_pill(&mut out, &mut used, " LEAP ");
-            write_seg(&mut out, &mut used, " ");
-            write_key(&mut out, &mut used, "2 chars", "(smartcase)");
+            write_pill(out, &mut used, " LEAP ");
+            write_seg(out, &mut used, " ");
+            write_key(out, &mut used, "2 chars", "(smartcase)");
         }
         Phase::WaitLeapChar2 { c1 } => {
-            write_pill(&mut out, &mut used, " LEAP ");
-            write_seg(&mut out, &mut used, " ");
-            write_key(&mut out, &mut used, &format!("{c1}_"), "2nd char");
-            write_sep(&mut out, &mut used);
-            write_key(&mut out, &mut used, "⌫", "undo");
+            write_pill(out, &mut used, " LEAP ");
+            write_seg(out, &mut used, " ");
+            write_key(out, &mut used, &format!("{c1}_"), "2nd char");
+            write_sep(out, &mut used);
+            write_key(out, &mut used, "⌫", "undo");
         }
         Phase::SelectHint { typed } => {
             let tag = if mode == HintMode::Leap {
@@ -687,21 +712,21 @@ fn render_frame(
             } else {
                 " HINTS "
             };
-            write_pill(&mut out, &mut used, tag);
-            write_seg(&mut out, &mut used, " ");
+            write_pill(out, &mut used, tag);
+            write_seg(out, &mut used, " ");
             if typed.is_empty() {
                 out.queue(SetAttribute(Attribute::Dim)).ok();
-                write_seg(&mut out, &mut used, &format!("({}) ", items.len()));
+                write_seg(out, &mut used, &format!("({}) ", items.len()));
                 out.queue(SetAttribute(Attribute::Reset)).ok();
-                write_key(&mut out, &mut used, "hint", "select");
-                write_sep(&mut out, &mut used);
-                write_key(&mut out, &mut used, "⇧hint", "paste");
-                write_sep(&mut out, &mut used);
-                write_key(&mut out, &mut used, "^hint", "open");
+                write_key(out, &mut used, "hint", "select");
+                write_sep(out, &mut used);
+                write_key(out, &mut used, "⇧hint", "paste");
+                write_sep(out, &mut used);
+                write_key(out, &mut used, "^hint", "open");
             } else {
-                write_key(&mut out, &mut used, &format!("{typed}_"), "prefix");
-                write_sep(&mut out, &mut used);
-                write_key(&mut out, &mut used, "⌫", "undo");
+                write_key(out, &mut used, &format!("{typed}_"), "prefix");
+                write_sep(out, &mut used);
+                write_key(out, &mut used, "⌫", "undo");
             }
         }
         Phase::SelectAction { picked_idx } => {
@@ -710,21 +735,21 @@ fn render_frame(
                 HintMode::Viewport => PickAction::Copy,
                 HintMode::Leap => PickAction::CopyModeJump,
             };
-            write_pill(&mut out, &mut used, " ACTION ");
+            write_pill(out, &mut used, " ACTION ");
             out.queue(SetAttribute(Attribute::Dim)).ok();
-            write_seg(&mut out, &mut used, &format!(" [{}] ", picked.kind.label()));
+            write_seg(out, &mut used, &format!(" [{}] ", picked.kind.label()));
             out.queue(SetAttribute(Attribute::Reset)).ok();
             let acts = available_actions(picked.kind);
             for (i, act) in acts.into_iter().enumerate() {
                 if i > 0 {
-                    write_sep(&mut out, &mut used);
+                    write_sep(out, &mut used);
                 }
                 let k = if act == default_act {
                     format!("{}/⏎", act.key())
                 } else {
                     act.key().to_string()
                 };
-                write_key(&mut out, &mut used, &k, act.name());
+                write_key(out, &mut used, &k, act.name());
             }
         }
     }
@@ -733,18 +758,93 @@ fn render_frame(
     let esc_hint = "Esc cancel ";
     let esc_len = esc_hint.chars().count();
     if used + esc_len + 2 <= max_cols {
-        out.queue(MoveTo((max_cols - esc_len) as u16, bar_row)).ok();
+        write_spaces(out, (max_cols - used - esc_len) as u16);
+        used = max_cols - esc_len;
         out.queue(SetAttribute(Attribute::Dim)).ok();
-        let _ = write!(out, "{esc_hint}");
+        write_seg(out, &mut used, esc_hint);
     }
 
     out.queue(SetAttribute(Attribute::Reset)).ok();
-    out.flush().map_err(|e| e.to_string())
+    write_spaces(out, (max_cols - used) as u16);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redraw_overwrites_stale_hints_and_hud_without_clearing_screen() {
+        let (rows, cols) = (6, 72);
+        let panes = [PaneView {
+            block_id: String::new(),
+            rect: [0.25, 0.0, 0.5, 1.0],
+            cwd: None,
+            grid: ScreenGrid::from_vt("https://example.com\r\n界", 4, 36),
+            is_source: true,
+        }];
+        let viewports = compute_viewports(&panes, cols, rows - 2);
+        let mode = HintMode::Viewport;
+        let mut items = build_labeled(&panes, &viewports, mode, None);
+        assert_eq!(items.len(), 1);
+        items[0].label = "as".into();
+        let frame = |typed: &str| {
+            let phase = Phase::SelectHint {
+                typed: typed.into(),
+            };
+            let mut out = Vec::new();
+            render_frame(
+                &mut out, &panes, &viewports, &items, &phase, mode, cols, rows,
+            );
+            assert!(!out.windows(4).any(|seq| seq == b"\x1b[2J"));
+            out
+        };
+
+        let mut terminal = vt100::Parser::new(rows, cols, 0);
+        terminal.process(b"stale gap\x1b[2;57Hstale gap");
+        terminal.process(&frame(""));
+        let first = terminal.screen().contents();
+        assert!(first.contains("astps://example.com"), "{first:?}");
+        terminal.process(&frame("a"));
+
+        let mut fresh = vt100::Parser::new(rows, cols, 0);
+        fresh.process(&frame("a"));
+        assert_eq!(
+            terminal.screen().contents_formatted(),
+            fresh.screen().contents_formatted()
+        );
+        assert!(terminal.screen().contents().contains("sttps://example.com"));
+        assert!(terminal.screen().contents().contains('界'));
+        assert!(terminal.screen().contents().contains("prefix"));
+        assert!(!terminal.screen().contents().contains("stale gap"));
+        assert!(!terminal.screen().contents().contains("open"));
+    }
+
+    #[test]
+    fn backdrop_clips_wide_cells_and_keeps_split_seams() {
+        let pane = |rect, text| PaneView {
+            block_id: String::new(),
+            rect,
+            cwd: None,
+            grid: ScreenGrid::from_vt(text, 4, 12),
+            is_source: false,
+        };
+        let panes = [
+            pane([0.5, 0.5, 0.5, 0.5], "bottom"),
+            pane([0.5, 0.0, 0.5, 0.5], "top"),
+            pane([0.0, 0.0, 0.5, 1.0], "12345界\r\nleft"),
+        ];
+        let viewports = compute_viewports(&panes, 12, 4);
+        let mut frame = Vec::new();
+        write_backdrop(&mut frame, &panes, &viewports, 12, 4);
+        let mut terminal = vt100::Parser::new(4, 12, 0);
+        terminal.process(&frame);
+        let contents = terminal.screen().contents();
+        let lines: Vec<_> = contents.lines().collect();
+        assert_eq!(lines[0], "12345 │top  ");
+        assert_eq!(lines[1], "left  │     ");
+        assert_eq!(lines[2], "      ──────");
+        assert_eq!(lines[3], "      │botto");
+    }
 
     #[test]
     fn labels_are_prefix_free() {
