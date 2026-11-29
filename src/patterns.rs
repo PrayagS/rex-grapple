@@ -515,5 +515,10 @@ mod tests {
         assert_eq!(upper[0].text, "FooBar");
         let mid = find_leap_targets(&grid, 'b', 'a', 0, 2);
         assert_eq!(mid.len(), 3); // Bar, baz, FooBar
+
+        let multi = ScreenGrid::from_vt("prayagmatic@Prayags-MacBook-Pro", 2, 40);
+        let hits = find_leap_targets(&multi, 'p', 'r', 0, 2);
+        let cols: Vec<u16> = hits.iter().map(|h| h.col).collect();
+        assert_eq!(cols, vec![0, 12, 28]);
     }
 }

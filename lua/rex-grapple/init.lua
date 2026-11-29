@@ -219,7 +219,14 @@ function M.setup(opts)
 			cmd[#cmd + 1] = a
 		end
 
-		local bounds = is_extract and compute_extract_bounds(rect, extract_cfg) or rect
+		local bounds
+		if is_extract then
+			bounds = compute_extract_bounds(rect, extract_cfg)
+		elseif not zoomed then
+			bounds = { 0, 0, 1, 1 }
+		else
+			bounds = rect
+		end
 
 		local _, layer_err = rex.session.new_layer({
 			window_id = w.window_id,
@@ -246,8 +253,8 @@ function M.setup(opts)
 	rex.action({
 		name = "grapple_hints",
 		title = "Grapple: Viewport Hints…",
-		description = "Overlay hints on visible URLs, paths, SHAs, UUIDs, IPs, Docker/K8s tokens to copy, leap in copy mode, or open.",
-		keywords = "hints thumbs fingers url path sha copy open leap",
+		description = "Overlay hints across all visible terminal panes in the active window.",
+		keywords = "hints thumbs fingers url path sha copy open leap window",
 		run = function(ctx)
 			open_overlay(ctx, "hints", {}, false)
 		end,
@@ -256,8 +263,8 @@ function M.setup(opts)
 	rex.action({
 		name = "grapple_leap",
 		title = "Grapple: Leap (2-Char Jump)…",
-		description = "Type 2 smartcase chars to hint matching targets, then leap in copy mode, copy, open, or edit.",
-		keywords = "leap jump easymotion word copy mode",
+		description = "Type 2 smartcase chars to hint matching targets across the active window, then jump in copy mode or act on the token.",
+		keywords = "leap jump easymotion word copy mode window",
 		run = function(ctx)
 			open_overlay(ctx, "leap", {}, false)
 		end,
@@ -266,8 +273,8 @@ function M.setup(opts)
 	rex.action({
 		name = "grapple_extract",
 		title = "Grapple: Fuzzy Extract…",
-		description = "Bottom fzf drawer over terminal output with live Ctrl-f filters, Ctrl-g scopes, Shift-Tab multi-select.",
-		keywords = "extract extrakto fzf fuzzy copy insert url path",
+		description = "Floating fzf popup over window terminal output with live Ctrl-f filters, Ctrl-g window/scrollback toggle, Shift-Tab multi-select.",
+		keywords = "extract extrakto fzf fuzzy copy insert url path window scrollback",
 		args = { filter = "string?", scope = "string?" },
 		run = function(ctx, args)
 			local extra = {}
@@ -280,26 +287,6 @@ function M.setup(opts)
 				extra[#extra + 1] = args.scope
 			end
 			open_overlay(ctx, "extract", extra, true)
-		end,
-	})
-
-	rex.action({
-		name = "grapple_extract_url",
-		title = "Grapple: Fuzzy Extract URLs…",
-		description = "Open fuzzy extractor filtered to URLs.",
-		keywords = "extract url link fzf",
-		run = function(ctx)
-			open_overlay(ctx, "extract", { "--filter", "url" }, true)
-		end,
-	})
-
-	rex.action({
-		name = "grapple_extract_path",
-		title = "Grapple: Fuzzy Extract Paths…",
-		description = "Open fuzzy extractor filtered to file paths.",
-		keywords = "extract path file fzf",
-		run = function(ctx)
-			open_overlay(ctx, "extract", { "--filter", "path" }, true)
 		end,
 	})
 

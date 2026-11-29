@@ -1,8 +1,16 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowPane {
+    pub block_id: String,
+    /// Normalized `[x, y, w, h]` inside the window (`0.0..=1.0`).
+    pub rect: [f64; 4],
+}
 
 #[derive(Debug, Clone)]
 pub struct RexClient {
@@ -181,48 +189,20 @@ impl RexClient {
         None
     }
 
-    /// Returns all terminal block IDs in the session's active window, with `self.block` first.
-    pub fn active_window_terminal_blocks(&self) -> Result<Vec<String>, String> {
+    /// Returns all terminal panes (with normalized `[x, y, w, h]` layout rects) in the
+    /// layer containing `self.block`, with `self.block` first.
+    pub fn active_window_terminal_panes(&self) -> Result<Vec<WindowPane>, String> {
         let v = self.api_call("session.view", &json!({}))?;
-        let active_wid = v
-            .get("active_window_id")
-            .and_then(|x| x.as_str())
-            .unwrap_or("");
-        let mut ids = Vec::new();
-        if let Some(windows) = v.get("windows").and_then(|x| x.as_array()) {
-            for w in windows {
-                let wid = w.get("window_id").and_then(|x| x.as_str()).unwrap_or("");
-                if !active_wid.is_empty() && wid != active_wid {
-                    continue;
-                }
-                if let Some(layers) = w.get("layers").and_then(|x| x.as_array()) {
-                    for layer in layers {
-                        if let Some(blocks) = layer.get("blocks").and_then(|x| x.as_array()) {
-                            for b in blocks {
-                                let is_term = b
-                                    .get("creator_name")
-                                    .and_then(|x| x.as_str())
-                                    .map(|c| c == "com.superlogical.terminal")
-                                    .unwrap_or(false);
-                                if is_term {
-                                    if let Some(id) = b.get("block_id").and_then(|x| x.as_str()) {
-                                        if !ids.iter().any(|x| x == id) {
-                                            ids.push(id.to_string());
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if ids.is_empty() {
-            ids.push(self.block.clone());
-        } else if let Some(pos) = ids.iter().position(|x| x == &self.block) {
-            ids.swap(0, pos);
-        }
-        Ok(ids)
+        Ok(extract_layer_panes(&v, &self.block))
+    }
+
+    /// Returns all terminal block IDs in the layer containing `self.block`, with `self.block` first.
+    pub fn active_window_terminal_blocks(&self) -> Result<Vec<String>, String> {
+        Ok(self
+            .active_window_terminal_panes()?
+            .into_iter()
+            .map(|p| p.block_id)
+            .collect())
     }
 
     fn shell_block_layout(label: &str, cmd: Vec<String>, cwd: Option<&str>) -> Value {
@@ -295,5 +275,132 @@ impl RexClient {
             return Err(format!("rex do {action} failed: {}", err.trim()));
         }
         Ok(())
+    }
+}
+
+fn parse_rect(v: &Value) -> Option<[f64; 4]> {
+    let arr = v.as_array()?;
+    if arr.len() < 4 {
+        return None;
+    }
+    Some([
+        arr[0].as_f64()?,
+        arr[1].as_f64()?,
+        arr[2].as_f64()?,
+        arr[3].as_f64()?,
+    ])
+}
+
+fn collect_layout_panes(node: &Value, term_ids: &HashSet<&str>, out: &mut Vec<WindowPane>) {
+    if let Some(bid) = node.get("block_id").and_then(|x| x.as_str()) {
+        if term_ids.contains(bid) {
+            let rect = node
+                .get("rect")
+                .and_then(parse_rect)
+                .unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            if !out.iter().any(|p| p.block_id == bid) {
+                out.push(WindowPane {
+                    block_id: bid.to_string(),
+                    rect,
+                });
+            }
+        }
+        return;
+    }
+    if let Some(split) = node.get("split") {
+        if let Some(before) = split.get("before") {
+            collect_layout_panes(before, term_ids, out);
+        }
+        if let Some(after) = split.get("after") {
+            collect_layout_panes(after, term_ids, out);
+        }
+    }
+}
+
+fn extract_layer_panes(view: &Value, source_block: &str) -> Vec<WindowPane> {
+    if let Some(windows) = view.get("windows").and_then(|x| x.as_array()) {
+        for w in windows {
+            if let Some(layers) = w.get("layers").and_then(|x| x.as_array()) {
+                for layer in layers {
+                    let Some(blocks) = layer.get("blocks").and_then(|x| x.as_array()) else {
+                        continue;
+                    };
+                    let mut term_ids: HashSet<&str> = HashSet::new();
+                    let mut contains_source = false;
+                    for b in blocks {
+                        let Some(id) = b.get("block_id").and_then(|x| x.as_str()) else {
+                            continue;
+                        };
+                        if id == source_block {
+                            contains_source = true;
+                        }
+                        if b.get("creator_name").and_then(|x| x.as_str())
+                            == Some("com.superlogical.terminal")
+                        {
+                            term_ids.insert(id);
+                        }
+                    }
+                    if !contains_source {
+                        continue;
+                    }
+                    let mut panes = Vec::new();
+                    if let Some(layout) = layer.get("layout") {
+                        collect_layout_panes(layout, &term_ids, &mut panes);
+                    }
+                    if let Some(pos) = panes.iter().position(|p| p.block_id == source_block) {
+                        panes.swap(0, pos);
+                    }
+                    if !panes.is_empty() {
+                        return panes;
+                    }
+                }
+            }
+        }
+    }
+    vec![WindowPane {
+        block_id: source_block.to_string(),
+        rect: [0.0, 0.0, 1.0, 1.0],
+    }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_split_terminal_panes_and_ignores_overlay_layer() {
+        let view = json!({
+            "windows": [{
+                "window_id": "w1",
+                "layers": [
+                    {
+                        "layout": {
+                            "rect": [0.0, 0.0, 1.0, 1.0],
+                            "split": {
+                                "direction": "horizontal",
+                                "before": { "rect": [0.0, 0.0, 0.5, 1.0], "block_id": "b1" },
+                                "after": { "rect": [0.5, 0.0, 0.5, 1.0], "block_id": "b2" }
+                            }
+                        },
+                        "blocks": [
+                            { "block_id": "b1", "creator_name": "com.superlogical.terminal" },
+                            { "block_id": "b2", "creator_name": "com.superlogical.terminal" }
+                        ]
+                    },
+                    {
+                        "layout": { "rect": [0.0, 0.0, 1.0, 1.0], "block_id": "overlay" },
+                        "blocks": [
+                            { "block_id": "overlay", "creator_name": "com.superlogical.terminal" }
+                        ]
+                    }
+                ]
+            }]
+        });
+        let panes = extract_layer_panes(&view, "b2");
+        assert_eq!(panes.len(), 2);
+        assert_eq!(panes[0].block_id, "b2");
+        assert_eq!(panes[0].rect, [0.5, 0.0, 0.5, 1.0]);
+        assert_eq!(panes[1].block_id, "b1");
+        assert_eq!(panes[1].rect, [0.0, 0.0, 0.5, 1.0]);
     }
 }

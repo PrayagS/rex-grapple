@@ -15,7 +15,7 @@ use std::process;
 
 fn usage() {
     eprintln!(
-        "rex-grapple {}\n\nUSAGE:\n  rex-grapple hints   --session S --block B [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple leap    --session S --block B [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple extract --session S --block B [--filter all|url|path|word|quote|s-quote|line] [--scope recent|scrollback|window] [--zoomed]\n  rex-grapple emit    --state FILE [--next-filter] [--next-scope] [--prompt]\n  rex-grapple version",
+        "rex-grapple {}\n\nUSAGE:\n  rex-grapple hints   --session S --block B [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple leap    --session S --block B [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple extract --session S --block B [--filter word|line|url|path|quote|s-quote|all] [--scope window|scrollback] [--zoomed]\n  rex-grapple emit    --state FILE [--next-filter] [--next-scope] [--prompt]\n  rex-grapple version",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -84,7 +84,7 @@ fn main() {
                 .unwrap_or(FilterKind::Word);
             let scope = flag_val(&args, "--scope")
                 .map(|s| GrabScope::from_str_loose(&s))
-                .unwrap_or(GrabScope::Recent);
+                .unwrap_or(GrabScope::Window);
             let zoomed = has_flag(&args, "--zoomed");
             let rex = RexClient::new(session, block);
             run_extract(&rex, filter, scope, zoomed)

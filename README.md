@@ -4,20 +4,22 @@ Fast, single-binary terminal picker for [Rex](https://www.superlogical.com/rex):
 
 ## Features
 
-- **`grapple_hints` (Viewport Hints)** — Parses the visible pane through `vt100` (joining soft-wrapped lines) and places prefix-free home-row hints on URLs, file paths (`path:line:col`, `~/...`, `./...`), git SHAs, UUIDs, IPv4 addresses, Docker images, and Kubernetes pods.
-  - Shortest labels land near the bottom of the screen (closest to your prompt).
+All three operations work across every visible terminal pane in the active window (and automatically collapse to a single pane when zoomed or unsplit), prioritizing the focused pane first.
+
+- **`grapple_hints` (Viewport Hints)** — Parses every visible pane in the active window through `vt100` (joining soft-wrapped lines) and places prefix-free home-row hints on URLs, file paths (`path:line:col`, `~/...`, `./...`), git SHAs, UUIDs, IPv4 addresses, Docker images, and Kubernetes pods.
+  - Shortest labels land on the focused pane first, nearest the bottom of the screen (closest to your prompt).
   - Semantic ANSI styling (`Dim` + `Reverse` + ANSI 1–6 palette slots, zero hardcoded RGB) automatically adapts to any active Rex dark or light theme.
   - Contextual post-pick action bar:
     - `c` / `Enter` — **Copy** (OSC 52 + `pbcopy`/`wl-copy`/`xclip`)
-    - `j` — **Copy-mode jump** (lands Rex's native copy-mode cursor at the token)
-    - `o` — **Open** URL in browser (or on the local viewer machine via `grapple_open_url` for remote Rex hosts) / open file path
-    - `e` — **Edit** `file:line:col` in `$EDITOR` in a right split
+    - `j` — **Copy-mode jump** (focuses the target pane and lands Rex's native copy-mode cursor at the token)
+    - `o` — **Open** URL in browser (or on the local viewer machine via `grapple_open_url` for remote Rex hosts) / open file path (resolved against the target pane's `cwd`)
+    - `e` — **Edit** `file:line:col` in `$EDITOR` in a right split beside the target pane
     - `t` — **Tab** — open `file:line:col` in `$EDITOR` in a new Rex tab
-    - `p` — **Paste** into the source pane (`Shift+hint` pastes directly; `Ctrl+hint` opens directly)
-- **`grapple_leap` (2-Char Smartcase Leap)** — Type any 2 characters (case-insensitive unless either char is uppercase) to hint every match on screen. Selecting a hint highlights the containing token and overlays the matched starting character so you can jump straight there in copy mode (`j` / `Enter`) or act on the token (`c`, `o`, `e`, `t`, `p`).
-- **`grapple_extract` (Fuzzy Extract)** — Configurable floating `fzf` popup over terminal output:
+    - `p` — **Paste** into the source (originally focused) pane (`Shift+hint` pastes directly; `Ctrl+hint` opens directly)
+- **`grapple_leap` (2-Char Smartcase Leap)** — Type any 2 characters (case-insensitive unless either char is uppercase) to hint every match across the active window. Selecting a hint highlights the containing token and overlays the matched starting character so you can jump straight there in copy mode (`j` / `Enter`) or act on the token (`c`, `o`, `e`, `t`, `p`).
+- **`grapple_extract` (Fuzzy Extract)** — Configurable floating `fzf` popup over terminal output across the active window (focused pane's newest output first):
   - Live filter cycling (`Ctrl-f`): `word → line → url → path → quote → s-quote → all` (starts on `word`, like `extrakto`).
-  - Live scope cycling (`Ctrl-g`): `recent` (last 200 lines) → `scrollback` (full pane) → `window` (all terminal panes in the active window).
+  - Live scope toggling (`Ctrl-g`): `window` (recent output across all terminal panes in the active window) ↔ `scrollback` (deep scrollback across all terminal panes in the active window).
   - `Shift-Tab` multi-select, `Enter` insert into source pane, `Tab` copy to clipboard.
 
 ## Requirements
@@ -113,11 +115,9 @@ Unknown option names in `setup(opts)`, `opts.extract`, or `opts.keys` raise a co
 
 | Action | Description |
 | --- | --- |
-| `grapple_hints` | Viewport hints overlay |
-| `grapple_leap` | 2-char smartcase leap overlay |
-| `grapple_extract` | Fuzzy extract popup (accepts `{ filter = "...", scope = "..." }`) |
-| `grapple_extract_url` | Fuzzy extract filtered to URLs |
-| `grapple_extract_path` | Fuzzy extract filtered to paths |
+| `grapple_hints` | Viewport hints overlay across all visible terminal panes in the active window |
+| `grapple_leap` | 2-char smartcase leap overlay across all visible terminal panes in the active window |
+| `grapple_extract` | Fuzzy extract popup (accepts `{ filter = "word" \| "line" \| "url" \| "path" \| "quote" \| "s-quote" \| "all", scope = "window" \| "scrollback" }`) |
 
 ## Development
 

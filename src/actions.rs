@@ -128,6 +128,8 @@ pub fn parse_file_target(raw: &str, cwd: Option<&str>) -> (PathBuf, Option<u32>,
 
 pub struct ActionContext<'a> {
     pub rex: &'a RexClient,
+    /// Block containing the picked token (may differ from `rex.block` in window scope).
+    pub target_block: &'a str,
     pub cwd: Option<&'a str>,
     pub viewer: Option<&'a str>,
     pub editor: &'a str,
@@ -154,9 +156,9 @@ pub fn execute_action(
             Ok(false)
         }
         PickAction::CopyModeJump => {
-            let _ = ctx.rex.focus_block(&ctx.rex.block);
-            if ctx.zoomed {
-                let _ = ctx.rex.zoom_block(&ctx.rex.block);
+            let _ = ctx.rex.focus_block(ctx.target_block);
+            if ctx.zoomed && ctx.target_block == ctx.rex.block {
+                let _ = ctx.rex.zoom_block(ctx.target_block);
             }
             ctx.rex.run_action(
                 None,
@@ -221,7 +223,7 @@ pub fn execute_action(
             if action == PickAction::Tab {
                 ctx.rex.new_window_command(cmd, ctx.cwd)?;
             } else {
-                ctx.rex.new_split_command(&ctx.rex.block, cmd, ctx.cwd)?;
+                ctx.rex.new_split_command(ctx.target_block, cmd, ctx.cwd)?;
             }
             Ok(true)
         }

@@ -11,33 +11,29 @@ use std::process::{Command, Stdio};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GrabScope {
-    Recent,
-    Scrollback,
     Window,
+    Scrollback,
 }
 
 impl GrabScope {
     pub fn from_str_loose(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "scrollback" | "full" => Self::Scrollback,
-            "window" | "all" => Self::Window,
-            _ => Self::Recent,
+            _ => Self::Window,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Recent => "recent",
-            Self::Scrollback => "scrollback",
             Self::Window => "window",
+            Self::Scrollback => "scrollback",
         }
     }
 
     pub fn next(self) -> Self {
         match self {
-            Self::Recent => Self::Scrollback,
+            Self::Window => Self::Scrollback,
             Self::Scrollback => Self::Window,
-            Self::Window => Self::Recent,
         }
     }
 }
@@ -69,26 +65,21 @@ impl ExtractState {
             block: self.block.clone(),
         };
 
-        let text = match self.scope {
-            GrabScope::Recent => {
-                let raw = rex.block_format(&self.block, "text", true, 65_536, false)?;
-                let lines: Vec<&str> = raw.lines().collect();
-                let start = lines.len().saturating_sub(200);
-                lines[start..].join("\n")
-            }
-            GrabScope::Scrollback => rex.block_format(&self.block, "text", true, 262_144, true)?,
-            GrabScope::Window => {
-                let blocks = rex.active_window_terminal_blocks()?;
-                let mut combined = String::new();
-                for bid in blocks {
-                    if let Ok(t) = rex.block_format(&bid, "text", true, 131_072, false) {
-                        combined.push_str(&t);
-                        combined.push('\n');
-                    }
-                }
-                combined
-            }
+        let (max_bytes, include_scrollback) = match self.scope {
+            GrabScope::Window => (131_072, false),
+            GrabScope::Scrollback => (262_144, true),
         };
+        let blocks = rex.active_window_terminal_blocks()?;
+        // Append the focused block last so `extract_items` (which walks lines in reverse)
+        // surfaces the focused pane's newest output at the top of fzf.
+        let mut combined = String::new();
+        for bid in blocks.iter().rev() {
+            if let Ok(t) = rex.block_format(bid, "text", true, max_bytes, include_scrollback) {
+                combined.push_str(&t);
+                combined.push('\n');
+            }
+        }
+        let text = combined;
 
         let _ = fs::write(&cache_file, &text);
         Ok(text)
