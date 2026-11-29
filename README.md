@@ -1,0 +1,117 @@
+# rex-grapple
+
+Fast, single-binary terminal picker for [Rex](https://www.superlogical.com/rex): viewport hints, 2-char smartcase leap, and `fzf`-powered fuzzy extraction.
+
+## Features
+
+- **`grapple_hints` (Viewport Hints)** — Parses the visible pane through `vt100` (joining soft-wrapped lines) and places prefix-free home-row hints on URLs, file paths (`path:line:col`, `~/...`, `./...`), git SHAs, UUIDs, IPv4 addresses, Docker images, and Kubernetes pods.
+  - Shortest labels land near the bottom of the screen (closest to your prompt).
+  - Semantic ANSI styling (`Dim` + `Reverse` + ANSI 1–6 palette slots, zero hardcoded RGB) automatically adapts to any active Rex dark or light theme.
+  - Contextual post-pick action bar:
+    - `c` / `Enter` — **Copy** (OSC 52 + `pbcopy`/`wl-copy`/`xclip`)
+    - `j` — **Copy-mode jump** (lands Rex's native copy-mode cursor at the token)
+    - `o` — **Open** URL in browser (or on local Mac via `grapple_open_url` for remote Rex hosts) / open file path
+    - `e` — **Edit** `file:line:col` in `$EDITOR` in a right split
+    - `t` — **Tab** — open `file:line:col` in `$EDITOR` in a new Rex tab
+    - `p` — **Paste** into the source pane (`Shift+hint` pastes directly; `Ctrl+hint` opens directly)
+- **`grapple_leap` (2-Char Smartcase Leap)** — Type any 2 characters (case-insensitive unless either char is uppercase) to hint every match on screen. Selecting a hint highlights the containing token and overlays the matched starting character so you can jump straight there in copy mode (`j` / `Enter`) or act on the token (`c`, `o`, `e`, `t`, `p`).
+- **`grapple_extract` (Fuzzy Extract)** — Configurable floating `fzf` popup over terminal output:
+  - Live filter cycling (`Ctrl-f`): `word → line → url → path → quote → s-quote → all` (starts on `word`, like `extrakto`).
+  - Live scope cycling (`Ctrl-g`): `recent` (last 200 lines) → `scrollback` (full pane) → `window` (all terminal panes in the active window).
+  - `Shift-Tab` multi-select, `Enter` insert into source pane, `Tab` copy to clipboard.
+
+## Requirements
+
+- [Rex](https://www.superlogical.com/rex) (macOS or Linux)
+- `fzf >= 0.48` (required for `grapple_extract` live filter/scope switching)
+- [mise](https://mise.jdx.dev) (manages Rust, `mr-boxington` (`mbx`), `fzf`, `cargo-nextest`, `hk`, `pkl`, `stylua`)
+- On Linux: `xdg-open` for `open`, and `wl-copy` / `xclip` / `xsel` as local clipboard fallbacks alongside OSC 52.
+
+## Installation
+
+1. Clone and build the release binary into `bin/rex-grapple`:
+
+   ```sh
+   git clone <repo-url> ~/dev/rex-grapple
+   cd ~/dev/rex-grapple
+   mise install
+   mise run install
+   ```
+
+2. Load the plugin in `~/.config/rex/init.lua`:
+
+   ```lua
+   dofile(os.getenv("HOME") .. "/dev/rex-grapple/lua/rex-grapple/init.lua").setup({})
+   ```
+
+3. Validate and reload Rex:
+
+   ```sh
+   rex config check
+   rex config reload
+   ```
+
+## Configuration
+
+All options in `setup(opts)` are optional:
+
+```lua
+dofile(os.getenv("HOME") .. "/dev/rex-grapple/lua/rex-grapple/init.lua").setup({
+	-- Path to the rex-grapple binary (default: <repo>/bin/rex-grapple)
+	binary = os.getenv("HOME") .. "/dev/rex-grapple/bin/rex-grapple",
+
+	-- Editor used by `e` (split) and `t` (tab). Defaults to $EDITOR or "nvim".
+	editor = "nvim",
+
+	-- Override rex or fzf binary paths if not in their default locations
+	rex_bin = nil,
+	fzf_bin = nil,
+
+	-- Extract popup layout
+	extract = {
+		position = "top-right", -- top-right | top-left | bottom-right | bottom-left | top | bottom | left | right | center | full
+		width = 0.35,           -- fraction in (0, 1] (default: 0.35, or 1.0 for top/bottom/full)
+		height = 0.32,          -- fraction in (0, 1] (default: 0.32, or 1.0 for left/right/full)
+		relative = "window",    -- "window" (default) or "pane"
+	},
+
+	-- Keybindings are opt-in (setup({}) binds no keys so it never collides
+	-- with your existing Rex config). Omit any entry to leave it unbound.
+	keys = {
+		hints = "alt+g",         -- or e.g. "ctrl+a>space" with a tmux-style prefix
+		leap = "alt+shift+g",    -- or e.g. "ctrl+a>f"
+		extract = "alt+e",       -- or e.g. "ctrl+a>tab"
+	},
+})
+```
+
+Unknown option names in `setup(opts)`, `opts.extract`, or `opts.keys` raise a config error during `rex config check`.
+
+### Rex Actions
+
+| Action | Description |
+| --- | --- |
+| `grapple_hints` | Viewport hints overlay |
+| `grapple_leap` | 2-char smartcase leap overlay |
+| `grapple_extract` | Fuzzy extract popup (accepts `{ filter = "...", scope = "..." }`) |
+| `grapple_extract_url` | Fuzzy extract filtered to URLs |
+| `grapple_extract_path` | Fuzzy extract filtered to paths |
+
+## Development
+
+This project uses `mise` with [Mr Boxington (`mbx`)](https://mr-boxington.jdx.dev/) for shared Cargo build caching, `cargo-nextest` for tests, and `hk` for linting (`cargo fmt`, `cargo clippy`, `stylua`, `pkl`).
+
+```sh
+mise run build      # Debug build (cached via mbx)
+mise run test       # Run unit tests (cargo-nextest)
+mise run lint       # Run all linters (hk check --all)
+mise run lint-fix   # Auto-fix formatting & lints (hk fix --all)
+mise run ci         # Build + test + lint
+mise run install    # Build release binary to bin/rex-grapple
+```
+
+To enable git pre-commit hooks:
+
+```sh
+hk install
+```

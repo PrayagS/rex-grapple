@@ -1,0 +1,44 @@
+min_version = "2026.9.2"
+
+[tools]
+rust = { version = "latest", mr_boxington = true }
+mr-boxington = "latest"
+cargo-nextest = "latest"
+fzf = "latest"
+hk = "latest"
+pkl = "latest"
+shellcheck = "latest"
+shfmt = "latest"
+stylua = "latest"
+
+[tasks.build]
+description = "Build debug binary (cached via mbx)"
+run = "cargo build"
+
+[tasks.release]
+description = "Build optimized release binary"
+run = "cargo build --release"
+
+[tasks.test]
+description = "Run unit tests with cargo-nextest"
+run = "cargo nextest run"
+
+[tasks.lint]
+description = "Run all linters via hk"
+run = "hk check --all"
+
+[tasks.lint-fix]
+description = "Auto-fix formatting and lint issues via hk"
+run = "hk fix --all"
+
+[tasks.ci]
+description = "Run full CI check (build, test, lint)"
+depends = ["build", "test", "lint"]
+
+[tasks.install]
+description = "Build release binary and install to bin/rex-grapple"
+run = """
+cargo build --release
+mkdir -p bin
+cp target/release/rex-grapple bin/rex-grapple
+"""
