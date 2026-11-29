@@ -1,7 +1,6 @@
 name: CI
 
 on:
-  pull_request:
   push:
     branches: [main]
 
@@ -20,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-22.04, macos-15]
+        runner: [ubuntu-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,4 +29,6 @@ jobs:
         with:
           version: '2026.11.14'
           cache: false
+      - name: Install Rust lint components
+        run: mise exec -- rustup component add clippy rustfmt
       - run: mise run ci

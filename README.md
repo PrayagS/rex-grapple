@@ -140,7 +140,7 @@ hk install
 
 ## Releases
 
-GitHub Actions runs `mise run ci` on Linux and macOS for pull requests and pushes to `main`.
+GitHub Actions runs `mise run ci` on the latest GitHub-hosted Ubuntu and macOS images for pushes to `main`.
 To publish a release, push a `vX.Y.Z` tag from a passing commit on `main`. Actions publishes
 macOS and Linux tarballs for arm64 and x86_64, plus the `SHA256SUMS` file used by the installer.
 The Linux binaries are built on Ubuntu 22.04 and require glibc (not musl).
