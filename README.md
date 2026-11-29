@@ -8,7 +8,7 @@ All three operations work across every visible terminal pane in the active windo
 
 - **`grapple_hints` (Viewport Hints)** — Parses every visible pane in the active window through `vt100` (joining soft-wrapped lines) and places prefix-free home-row hints on URLs, file paths (`path:line:col`, `~/...`, `./...`), git SHAs, UUIDs, IPv4 addresses, Docker images, and Kubernetes pods.
   - Shortest labels land on the focused pane first, nearest the bottom of the screen (closest to your prompt).
-  - Semantic ANSI styling (`Dim` + `Reverse` + ANSI 1–6 palette slots, zero hardcoded RGB) automatically adapts to any active Rex dark or light theme.
+  - All matches share the Rex theme’s red accent (ANSI 1), with reversed hint badges and dimmed surrounding text.
   - Contextual post-pick action bar:
     - `c` / `Enter` — **Copy** (OSC 52 + `pbcopy`/`wl-copy`/`xclip`)
     - `j` — **Copy-mode jump** (focuses the target pane and lands Rex's native copy-mode cursor at the token)

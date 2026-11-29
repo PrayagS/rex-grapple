@@ -12,6 +12,8 @@ use crossterm::QueueableCommand;
 use std::io::{self, Write};
 use unicode_width::UnicodeWidthChar;
 
+const HINT_ACCENT: Color = Color::DarkRed;
+
 const ALPHABET: &[char] = &[
     'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'q', 'w', 'e', 'r', 'u', 'i', 'o', 'p', 'z', 'x',
     'c', 'v', 'b', 'n', 'm',
@@ -437,7 +439,7 @@ fn run_tui_loop(
     }
 }
 
-fn token_style(kind: TokenKind) -> (Option<Color>, bool) {
+fn leap_token_style(kind: TokenKind) -> (Option<Color>, bool) {
     match kind {
         TokenKind::Url => (Some(Color::DarkBlue), true),
         TokenKind::Path => (Some(Color::DarkGreen), false),
@@ -523,7 +525,7 @@ fn render_frame(
     // Replace the backdrop (including gaps) in place instead of blanking the overlay.
     write_backdrop(out, panes, viewports, term_cols, backdrop_rows(term_rows));
 
-    // 2. Draw semantic-colored tokens & coral reverse hint badges.
+    // 2. Draw match highlights and reversed hint badges.
     match phase {
         Phase::WaitLeapChar1 { .. } | Phase::WaitLeapChar2 { .. } => {}
         Phase::SelectHint { typed } => {
@@ -535,13 +537,21 @@ fn render_frame(
                 }
                 let pane = &panes[it.pane_idx];
                 let vp = &viewports[it.pane_idx];
-                let (fg, underline) = token_style(it.m.kind);
                 out.queue(SetAttribute(Attribute::Reset)).ok();
-                if let Some(color) = fg {
-                    out.queue(SetForegroundColor(color)).ok();
-                }
-                if underline {
-                    out.queue(SetAttribute(Attribute::Underlined)).ok();
+                match mode {
+                    HintMode::Viewport => {
+                        out.queue(SetForegroundColor(HINT_ACCENT)).ok();
+                        out.queue(SetAttribute(Attribute::Bold)).ok();
+                    }
+                    HintMode::Leap => {
+                        let (fg, underline) = leap_token_style(it.m.kind);
+                        if let Some(color) = fg {
+                            out.queue(SetForegroundColor(color)).ok();
+                        }
+                        if underline {
+                            out.queue(SetAttribute(Attribute::Underlined)).ok();
+                        }
+                    }
                 }
                 for &(r, c, len) in &it.m.spans {
                     if r < vp.row_offset || r >= vp.row_offset + vp.h || c >= vp.w {
@@ -576,7 +586,7 @@ fn render_frame(
                         .take((vp.w - it.m.col) as usize)
                         .collect();
                     out.queue(MoveTo(vp.x0 + it.m.col, dr)).ok();
-                    out.queue(SetForegroundColor(Color::DarkRed)).ok();
+                    out.queue(SetForegroundColor(HINT_ACCENT)).ok();
                     out.queue(SetAttribute(Attribute::Bold)).ok();
                     out.queue(SetAttribute(Attribute::Reverse)).ok();
                     let _ = write!(out, "{remaining}");
@@ -817,6 +827,53 @@ mod tests {
         assert!(terminal.screen().contents().contains("prefix"));
         assert!(!terminal.screen().contents().contains("stale gap"));
         assert!(!terminal.screen().contents().contains("open"));
+    }
+
+    #[test]
+    fn viewport_tokens_and_badges_share_one_accent() {
+        let (rows, cols) = (6, 72);
+        let panes = [PaneView {
+            block_id: String::new(),
+            rect: [0.0, 0.0, 1.0, 1.0],
+            cwd: None,
+            grid: ScreenGrid::from_vt("URL https://example.com\r\nFile ./src/main.rs", 4, cols),
+            is_source: true,
+        }];
+        let mode = HintMode::Viewport;
+        let viewports = compute_viewports(&panes, cols, rows - 2);
+        let items = build_labeled(&panes, &viewports, mode, None);
+        assert_eq!(items.len(), 2);
+        let mut frame = Vec::new();
+        render_frame(
+            &mut frame,
+            &panes,
+            &viewports,
+            &items,
+            &Phase::SelectHint {
+                typed: String::new(),
+            },
+            mode,
+            cols,
+            rows,
+        );
+        let mut terminal = vt100::Parser::new(rows, cols, 0);
+        terminal.process(&frame);
+        for item in &items {
+            let badge = terminal.screen().cell(item.m.row, item.m.col).unwrap();
+            let token = terminal
+                .screen()
+                .cell(item.m.row, item.m.col + item.label.len() as u16)
+                .unwrap();
+            assert_eq!(badge.fgcolor(), vt100::Color::Idx(1));
+            assert!(badge.inverse());
+            assert_eq!(token.fgcolor(), badge.fgcolor());
+            assert!(token.bold());
+            assert!(!token.inverse());
+            assert!(!token.underline());
+        }
+        let context = terminal.screen().cell(0, 0).unwrap();
+        assert_eq!(context.fgcolor(), vt100::Color::Default);
+        assert!(!context.bold());
     }
 
     #[test]
