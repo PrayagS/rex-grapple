@@ -10,7 +10,7 @@ Fast, single-binary terminal picker for [Rex](https://www.superlogical.com/rex):
   - Contextual post-pick action bar:
     - `c` / `Enter` — **Copy** (OSC 52 + `pbcopy`/`wl-copy`/`xclip`)
     - `j` — **Copy-mode jump** (lands Rex's native copy-mode cursor at the token)
-    - `o` — **Open** URL in browser (or on local Mac via `grapple_open_url` for remote Rex hosts) / open file path
+    - `o` — **Open** URL in browser (or on the local viewer machine via `grapple_open_url` for remote Rex hosts) / open file path
     - `e` — **Edit** `file:line:col` in `$EDITOR` in a right split
     - `t` — **Tab** — open `file:line:col` in `$EDITOR` in a new Rex tab
     - `p` — **Paste** into the source pane (`Shift+hint` pastes directly; `Ctrl+hint` opens directly)
@@ -24,24 +24,32 @@ Fast, single-binary terminal picker for [Rex](https://www.superlogical.com/rex):
 
 - [Rex](https://www.superlogical.com/rex) (macOS or Linux)
 - `fzf >= 0.48` (required for `grapple_extract` live filter/scope switching)
-- [mise](https://mise.jdx.dev) (manages Rust, `mr-boxington` (`mbx`), `fzf`, `cargo-nextest`, `hk`, `pkl`, `stylua`)
 - On Linux: `xdg-open` for `open`, and `wl-copy` / `xclip` / `xsel` as local clipboard fallbacks alongside OSC 52.
+- Building from source / development: [mise](https://mise.jdx.dev) (manages Rust, `mr-boxington` (`mbx`), `fzf`, `cargo-nextest`, `hk`, `pkl`, `stylua`, `shellcheck`, `shfmt`).
 
 ## Installation
 
-1. Clone and build the release binary into `bin/rex-grapple`:
+### Prebuilt binary (recommended)
+
+1. Run the installer (downloads the matching macOS/Linux release tarball, verifies `SHA256SUMS`, and installs into `~/.config/rex/plugins/rex-grapple` without editing your Rex config):
 
    ```sh
-   git clone <repo-url> ~/dev/rex-grapple
-   cd ~/dev/rex-grapple
-   mise install
-   mise run install
+   curl -fsSL https://raw.githubusercontent.com/PrayagS/rex-grapple/main/scripts/install.sh | sh
    ```
+
+   Override defaults with `REX_GRAPPLE_VERSION=vX.Y.Z` or `REX_GRAPPLE_DIR=/custom/path`.
 
 2. Load the plugin in `~/.config/rex/init.lua`:
 
    ```lua
-   dofile(os.getenv("HOME") .. "/dev/rex-grapple/lua/rex-grapple/init.lua").setup({})
+   local grapple_dir = os.getenv("HOME") .. "/.config/rex/plugins/rex-grapple"
+   dofile(grapple_dir .. "/lua/rex-grapple/init.lua").setup({
+   	keys = {
+   		hints = "alt+g",
+   		leap = "alt+shift+g",
+   		extract = "alt+e",
+   	},
+   })
    ```
 
 3. Validate and reload Rex:
@@ -51,14 +59,28 @@ Fast, single-binary terminal picker for [Rex](https://www.superlogical.com/rex):
    rex config reload
    ```
 
+To update to a new release, re-run the install command and then `rex config reload`.
+
+### Build from source
+
+```sh
+git clone https://github.com/PrayagS/rex-grapple ~/.config/rex/plugins/rex-grapple
+cd ~/.config/rex/plugins/rex-grapple
+mise install
+mise run install
+```
+
+Then add the `dofile(...)` snippet above to `~/.config/rex/init.lua` and run `rex config check && rex config reload`. To update a source checkout: `git pull && mise run install && rex config reload`.
+
 ## Configuration
 
 All options in `setup(opts)` are optional:
 
 ```lua
-dofile(os.getenv("HOME") .. "/dev/rex-grapple/lua/rex-grapple/init.lua").setup({
-	-- Path to the rex-grapple binary (default: <repo>/bin/rex-grapple)
-	binary = os.getenv("HOME") .. "/dev/rex-grapple/bin/rex-grapple",
+local grapple_dir = os.getenv("HOME") .. "/.config/rex/plugins/rex-grapple"
+dofile(grapple_dir .. "/lua/rex-grapple/init.lua").setup({
+	-- Path to the rex-grapple binary (default: <plugin-dir>/bin/rex-grapple)
+	binary = grapple_dir .. "/bin/rex-grapple",
 
 	-- Editor used by `e` (split) and `t` (tab). Defaults to $EDITOR or "nvim".
 	editor = "nvim",
@@ -99,7 +121,7 @@ Unknown option names in `setup(opts)`, `opts.extract`, or `opts.keys` raise a co
 
 ## Development
 
-This project uses `mise` with [Mr Boxington (`mbx`)](https://mr-boxington.jdx.dev/) for shared Cargo build caching, `cargo-nextest` for tests, and `hk` for linting (`cargo fmt`, `cargo clippy`, `stylua`, `pkl`).
+This project uses `mise` with [Mr Boxington (`mbx`)](https://mr-boxington.jdx.dev/) for shared Cargo build caching, `cargo-nextest` for tests, and `hk` for linting (`cargo fmt`, `cargo clippy`, `stylua`, `shellcheck`, `shfmt`, `pkl`).
 
 ```sh
 mise run build      # Debug build (cached via mbx)
@@ -115,3 +137,7 @@ To enable git pre-commit hooks:
 ```sh
 hk install
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
