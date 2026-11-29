@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }}-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      MISE_ENABLE_TOOLS: rust,mr-boxington
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            os: linux
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15
+            os: darwin
+            arch: x86_64
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            os: darwin
+            arch: arm64
+            target: aarch64-apple-darwin
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: '2026.11.14'
+          cache: false
+      - name: Build release binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mise exec -- rustup target add "$TARGET"
+          mise exec -- cargo build --locked --release --target "$TARGET"
+      - name: Package binary and Rex plugin
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSET: rex-grapple-${{ github.ref_name }}-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+        run: |
+          mkdir -p staging/bin staging/lua/rex-grapple dist
+          install -m 755 "target/$TARGET/release/rex-grapple" staging/bin/rex-grapple
+          install -m 644 lua/rex-grapple/init.lua staging/lua/rex-grapple/init.lua
+          tar -czf "dist/$ASSET" -C staging bin lua
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums and publish
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum rex-grapple-*.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes rex-grapple-*.tar.gz SHA256SUMS
