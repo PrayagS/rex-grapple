@@ -92,6 +92,7 @@ enum Phase {
 
 pub struct HintsConfig {
     pub mode: HintMode,
+    pub client: Option<String>,
     pub cwd: Option<String>,
     pub viewer: Option<String>,
     pub editor: String,
@@ -203,6 +204,7 @@ pub fn run_hints(rex: &RexClient, cfg: HintsConfig) -> Result<(), String> {
             let act_ctx = ActionContext {
                 rex,
                 target_block: &target_pane.block_id,
+                client: cfg.client.as_deref(),
                 cwd: target_pane.cwd.as_deref().or(cfg.cwd.as_deref()),
                 viewer: cfg.viewer.as_deref(),
                 editor: &cfg.editor,

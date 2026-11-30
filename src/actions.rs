@@ -130,6 +130,8 @@ pub struct ActionContext<'a> {
     pub rex: &'a RexClient,
     /// Block containing the picked token (may differ from `rex.block` in window scope).
     pub target_block: &'a str,
+    /// Rex client ID that invoked the overlay (needed for client actions like copy-mode jump).
+    pub client: Option<&'a str>,
     pub cwd: Option<&'a str>,
     pub viewer: Option<&'a str>,
     pub editor: &'a str,
@@ -160,8 +162,17 @@ pub fn execute_action(
             if ctx.zoomed && ctx.target_block == ctx.rex.block {
                 let _ = ctx.rex.zoom_block(ctx.target_block);
             }
+            let fallback_client;
+            let client = match ctx.client.filter(|c| !c.is_empty()) {
+                Some(c) => Some(c),
+                None => {
+                    fallback_client = ctx.rex.sole_session_app_client();
+                    fallback_client.as_deref()
+                }
+            };
             ctx.rex.run_action(
                 None,
+                client,
                 "grapple_copy_mode_jump",
                 &json!({ "row": row, "col": col }),
             )?;
@@ -174,6 +185,7 @@ pub fn execute_action(
                 if let Some(viewer) = ctx.viewer.filter(|v| !v.is_empty() && *v != "local") {
                     ctx.rex.run_action(
                         Some(viewer),
+                        None,
                         "grapple_open_url",
                         &json!({ "url": token }),
                     )?;

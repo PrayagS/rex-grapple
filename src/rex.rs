@@ -248,26 +248,26 @@ impl RexClient {
         Ok(())
     }
 
-    /// Runs a Rex Lua action via `rex do <action> --args <json>` (optionally targeting another server).
+    /// Returns the sole connected `app` client attached to `self.session`, if unambiguous.
+    pub fn sole_session_app_client(&self) -> Option<String> {
+        let v = self
+            .run_json(&["client", "ls", "-s", &self.session, "--json"])
+            .ok()?;
+        extract_sole_app_client(&v)
+    }
+
+    /// Runs a Rex Lua action via `rex do <action> --args <json>` (optionally targeting
+    /// another server with `-S` and/or a specific client with `-C`).
     pub fn run_action(
         &self,
         server: Option<&str>,
+        client: Option<&str>,
         action: &str,
         args: &Value,
     ) -> Result<(), String> {
-        let mut cmd = Command::new(&self.bin);
-        if let Some(s) = server {
-            cmd.args(["-S", s]);
-        }
-        cmd.args([
-            "do",
-            "-s",
-            &self.session,
-            action,
-            "--args",
-            &args.to_string(),
-        ]);
-        let out = cmd
+        let cli_args = build_run_action_args(server, client, &self.session, action, args);
+        let out = Command::new(&self.bin)
+            .args(&cli_args)
             .output()
             .map_err(|e| format!("failed to run rex do {action}: {e}"))?;
         if !out.status.success() {
@@ -276,6 +276,54 @@ impl RexClient {
         }
         Ok(())
     }
+}
+
+fn build_run_action_args(
+    server: Option<&str>,
+    client: Option<&str>,
+    session: &str,
+    action: &str,
+    args: &Value,
+) -> Vec<String> {
+    let mut out = Vec::with_capacity(10);
+    if let Some(s) = server.filter(|s| !s.is_empty()) {
+        out.push("-S".to_string());
+        out.push(s.to_string());
+    }
+    if let Some(c) = client.filter(|c| !c.is_empty()) {
+        out.push("-C".to_string());
+        out.push(c.to_string());
+    }
+    out.push("do".to_string());
+    out.push("-s".to_string());
+    out.push(session.to_string());
+    out.push(action.to_string());
+    out.push("--args".to_string());
+    out.push(args.to_string());
+    out
+}
+
+fn extract_sole_app_client(v: &Value) -> Option<String> {
+    let clients = v.get("clients")?.as_array()?;
+    let mut app_ids = clients.iter().filter_map(|c| {
+        let state = c.get("connection_state").and_then(|s| s.as_str());
+        if matches!(state, Some(s) if s != "connected") {
+            return None;
+        }
+        let kind = c.pointer("/info/kind").and_then(|k| k.as_str())?;
+        if kind != "app" {
+            return None;
+        }
+        c.get("client_id")
+            .and_then(|id| id.as_str())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+    });
+    let first = app_ids.next()?;
+    if app_ids.next().is_some() {
+        return None;
+    }
+    Some(first)
 }
 
 fn parse_rect(v: &Value) -> Option<[f64; 4]> {
@@ -402,5 +450,117 @@ mod tests {
         assert_eq!(panes[0].rect, [0.5, 0.0, 0.5, 1.0]);
         assert_eq!(panes[1].block_id, "b1");
         assert_eq!(panes[1].rect, [0.0, 0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn builds_run_action_args_with_optional_server_and_client() {
+        let payload = json!({ "row": 2, "col": 3 });
+        assert_eq!(
+            build_run_action_args(None, None, "s1", "grapple_copy_mode_jump", &payload),
+            vec![
+                "do",
+                "-s",
+                "s1",
+                "grapple_copy_mode_jump",
+                "--args",
+                &payload.to_string(),
+            ]
+        );
+        assert_eq!(
+            build_run_action_args(
+                None,
+                Some("client:abc"),
+                "s1",
+                "grapple_copy_mode_jump",
+                &payload
+            ),
+            vec![
+                "-C",
+                "client:abc",
+                "do",
+                "-s",
+                "s1",
+                "grapple_copy_mode_jump",
+                "--args",
+                &payload.to_string(),
+            ]
+        );
+        assert_eq!(
+            build_run_action_args(
+                Some("https://viewer.ts.net"),
+                None,
+                "s1",
+                "grapple_open_url",
+                &payload
+            ),
+            vec![
+                "-S",
+                "https://viewer.ts.net",
+                "do",
+                "-s",
+                "s1",
+                "grapple_open_url",
+                "--args",
+                &payload.to_string(),
+            ]
+        );
+        assert_eq!(
+            build_run_action_args(Some(""), Some(""), "s1", "act", &payload),
+            vec!["do", "-s", "s1", "act", "--args", &payload.to_string()]
+        );
+    }
+
+    #[test]
+    fn extracts_sole_connected_app_client() {
+        let one_app = json!({
+            "clients": [
+                {
+                    "client_id": "client:cli1",
+                    "info": { "kind": "cli" },
+                    "connection_state": "connected"
+                },
+                {
+                    "client_id": "client:app1",
+                    "info": { "kind": "app" },
+                    "connection_state": "connected"
+                },
+                {
+                    "client_id": "client:app2",
+                    "info": { "kind": "app" },
+                    "connection_state": "disconnected"
+                }
+            ]
+        });
+        assert_eq!(
+            extract_sole_app_client(&one_app),
+            Some("client:app1".to_string())
+        );
+
+        let two_apps = json!({
+            "clients": [
+                {
+                    "client_id": "client:app1",
+                    "info": { "kind": "app" },
+                    "connection_state": "connected"
+                },
+                {
+                    "client_id": "client:app2",
+                    "info": { "kind": "app" },
+                    "connection_state": "connected"
+                }
+            ]
+        });
+        assert_eq!(extract_sole_app_client(&two_apps), None);
+
+        let no_apps = json!({
+            "clients": [
+                {
+                    "client_id": "client:cli1",
+                    "info": { "kind": "cli" },
+                    "connection_state": "connected"
+                }
+            ]
+        });
+        assert_eq!(extract_sole_app_client(&no_apps), None);
     }
 }

@@ -15,7 +15,7 @@ use std::process;
 
 fn usage() {
     eprintln!(
-        "rex-grapple {}\n\nUSAGE:\n  rex-grapple hints   --session S --block B [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple leap    --session S --block B [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple extract --session S --block B [--filter word|line|url|path|quote|s-quote|all] [--scope window|scrollback] [--zoomed]\n  rex-grapple emit    --state FILE [--next-filter] [--next-scope] [--prompt]\n  rex-grapple version",
+        "rex-grapple {}\n\nUSAGE:\n  rex-grapple hints   --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple leap    --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple extract --session S --block B [--filter word|line|url|path|quote|s-quote|all] [--scope window|scrollback] [--zoomed]\n  rex-grapple emit    --state FILE [--next-filter] [--next-scope] [--prompt]\n  rex-grapple version",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -50,6 +50,9 @@ fn main() {
                 process::exit(2);
             };
             let rex = RexClient::new(session, block);
+            let client = flag_val(&args, "--client")
+                .or_else(|| env::var("REX_CLIENT").ok())
+                .filter(|s| !s.is_empty());
             let cwd = flag_val(&args, "--cwd").or_else(|| rex.block_cwd(&rex.block));
             let viewer = flag_val(&args, "--viewer");
             let editor = flag_val(&args, "--editor").unwrap_or_default();
@@ -63,6 +66,7 @@ fn main() {
                 &rex,
                 HintsConfig {
                     mode,
+                    client,
                     cwd,
                     viewer,
                     editor,

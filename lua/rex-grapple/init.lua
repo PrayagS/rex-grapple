@@ -198,6 +198,10 @@ function M.setup(opts)
 
 		local cmd = { bin, subcmd, "--session", ctx.session_id, "--block", ctx.block_id }
 		if subcmd == "hints" or subcmd == "leap" then
+			if ctx.client_id and ctx.client_id ~= "" then
+				cmd[#cmd + 1] = "--client"
+				cmd[#cmd + 1] = ctx.client_id
+			end
 			cmd[#cmd + 1] = "--cwd"
 			cmd[#cmd + 1] = cwd
 			if editor ~= "" then
