@@ -4,7 +4,7 @@ Fast, single-binary terminal picker for [Rex](https://www.superlogical.com/rex):
 
 ## Demo
 
-https://github.com/user-attachments/assets/55c28d68-ad41-4338-8b6f-59a16d2243d0
+https://github.com/user-attachments/assets/ed6c49d2-77c5-4d00-bd02-8d3f62e5246a
 
 [Download the demo (MP4)](docs/media/rex-grapple-demo.mp4)
 
