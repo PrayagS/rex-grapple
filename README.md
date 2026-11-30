@@ -2,6 +2,12 @@
 
 Fast, single-binary terminal picker for [Rex](https://www.superlogical.com/rex): viewport hints, 2-char smartcase leap, and `fzf`-powered fuzzy extraction.
 
+## Demo
+
+https://github.com/user-attachments/assets/55c28d68-ad41-4338-8b6f-59a16d2243d0
+
+[Download the demo (MP4)](docs/media/rex-grapple-demo.mp4)
+
 ## Features
 
 All three operations work across every visible terminal pane in the active window (and automatically collapse to a single pane when zoomed or unsplit), prioritizing the focused pane first.
