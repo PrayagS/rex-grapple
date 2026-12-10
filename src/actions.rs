@@ -154,7 +154,7 @@ pub fn execute_action(
             Ok(false)
         }
         PickAction::Paste => {
-            ctx.rex.block_write(&ctx.rex.block, token)?;
+            ctx.rex.block_paste(&ctx.rex.block, token)?;
             Ok(false)
         }
         PickAction::CopyModeJump => {

@@ -151,8 +151,14 @@ impl RexClient {
         Ok(content)
     }
 
-    pub fn block_write(&self, block_id: &str, data: &str) -> Result<(), String> {
-        self.block_call(block_id, "write", &json!({ "data": data }))?;
+    pub fn block_paste(&self, block_id: &str, data: &str) -> Result<(), String> {
+        let modes = if data.contains(['\r', '\n']) {
+            Some(self.block_call(block_id, "modes", &json!({}))?)
+        } else {
+            None
+        };
+        let payload = paste_payload(data, modes.as_ref())?;
+        self.block_call(block_id, "input", &payload)?;
         Ok(())
     }
 
@@ -303,6 +309,21 @@ fn build_run_action_args(
     out
 }
 
+fn paste_payload(data: &str, modes: Option<&Value>) -> Result<Value, String> {
+    // Without bracketed paste, Rex converts each newline into an Enter key.
+    let bracketed = modes
+        .and_then(|value| value.get("modes")?.as_array())
+        .is_some_and(|modes| {
+            modes
+                .iter()
+                .any(|mode| mode["name"] == "bracketed_paste" && mode["set"] == true)
+        });
+    if data.contains(['\r', '\n']) && !bracketed {
+        return Err("multiline insert requires bracketed paste; use Copy instead".into());
+    }
+    Ok(json!({ "parts": [{ "paste": data }] }))
+}
+
 fn extract_sole_app_client(v: &Value) -> Option<String> {
     let clients = v.get("clients")?.as_array()?;
     let mut app_ids = clients.iter().filter_map(|c| {
@@ -414,6 +435,22 @@ fn extract_layer_panes(view: &Value, source_block: &str) -> Vec<WindowPane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pastes_without_a_submit_key_and_guards_multiline_input() {
+        assert_eq!(
+            paste_payload("one", None).unwrap(),
+            json!({"parts": [{"paste": "one"}]})
+        );
+        assert!(paste_payload("one\rtwo", None).is_err());
+        let mut modes = json!({"modes": [{"name": "bracketed_paste", "set": false}]});
+        assert!(paste_payload("one\ntwo", Some(&modes)).is_err());
+        modes["modes"][0]["set"] = json!(true);
+        assert_eq!(
+            paste_payload("one\ntwo", Some(&modes)).unwrap(),
+            json!({"parts": [{"paste": "one\ntwo"}]})
+        );
+    }
 
     #[test]
     fn extracts_split_terminal_panes_and_ignores_overlay_layer() {

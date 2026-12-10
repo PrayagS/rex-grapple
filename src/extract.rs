@@ -259,7 +259,7 @@ pub fn run_extract(
             if key == "tab" {
                 copy_to_clipboard(&joined);
             } else {
-                rex.block_write(&rex.block, &joined)?;
+                rex.block_paste(&rex.block, &joined)?;
             }
         }
     }

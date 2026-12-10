@@ -26,7 +26,7 @@ All three operations work across every visible terminal pane in the active windo
 - **`grapple_extract` (Fuzzy Extract)** — Configurable floating `fzf` popup over terminal output across the active window (focused pane's newest output first):
   - Live filter cycling (`Ctrl-f`): `word → line → url → path → quote → s-quote → all` (starts on `word`, like `extrakto`).
   - Live scope toggling (`Ctrl-g`): `window` (recent output across all terminal panes in the active window) ↔ `scrollback` (deep scrollback across all terminal panes in the active window).
-  - `Shift-Tab` multi-select, `Enter` insert into source pane, `Tab` copy to clipboard.
+  - `Shift-Tab` multi-select, `Enter` paste into the originally focused pane, `Tab` copy to clipboard. Multiline paste requires bracketed paste support in the receiving program; otherwise use `Tab` to copy.
 
 ## Requirements
 
