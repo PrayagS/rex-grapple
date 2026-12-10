@@ -41,6 +41,7 @@ impl TokenKind {
 pub enum FilterKind {
     All,
     Url,
+    Osc8,
     Path,
     Word,
     Quote,
@@ -49,10 +50,11 @@ pub enum FilterKind {
 }
 
 impl FilterKind {
-    pub const ORDER: [FilterKind; 7] = [
+    pub const ORDER: [FilterKind; 8] = [
         FilterKind::Word,
         FilterKind::Line,
         FilterKind::Url,
+        FilterKind::Osc8,
         FilterKind::Path,
         FilterKind::Quote,
         FilterKind::SQuote,
@@ -62,6 +64,7 @@ impl FilterKind {
     pub fn from_str_loose(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "url" | "urls" => Self::Url,
+            "osc8" => Self::Osc8,
             "path" | "paths" => Self::Path,
             "word" | "words" => Self::Word,
             "quote" | "quotes" => Self::Quote,
@@ -75,6 +78,7 @@ impl FilterKind {
         match self {
             Self::All => "all",
             Self::Url => "url",
+            Self::Osc8 => "osc8",
             Self::Path => "path",
             Self::Word => "word",
             Self::Quote => "quote",
@@ -467,6 +471,14 @@ pub fn extract_items(text: &str, filter: FilterKind) -> Vec<ExtractItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn osc8_follows_plain_urls_in_filter_cycle() {
+        assert_eq!(FilterKind::from_str_loose("osc8"), FilterKind::Osc8);
+        assert_eq!(FilterKind::Url.next(), FilterKind::Osc8);
+        assert_eq!(FilterKind::Osc8.next(), FilterKind::Path);
+        assert_eq!(FilterKind::ORDER.last(), Some(&FilterKind::All));
+    }
 
     #[test]
     fn extracts_urls_paths_shas_and_excludes_noise() {

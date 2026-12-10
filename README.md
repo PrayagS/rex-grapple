@@ -24,7 +24,7 @@ All three operations work across every visible terminal pane in the active windo
     - `p` — **Paste** into the source (originally focused) pane (`Shift+hint` pastes directly; `Ctrl+hint` opens directly)
 - **`grapple_leap` (2-Char Smartcase Leap)** — Type any 2 characters (case-insensitive unless either char is uppercase) to hint every match across the active window. Selecting a hint highlights the containing token and overlays the matched starting character so you can jump straight there in copy mode (`j` / `Enter`) or act on the token (`c`, `o`, `e`, `t`, `p`).
 - **`grapple_extract` (Fuzzy Extract)** — Configurable floating `fzf` popup over terminal output across the active window (focused pane's newest output first):
-  - Live filter cycling (`Ctrl-f`): `word → line → url → path → quote → s-quote → all` (starts on `word`, like `extrakto`).
+  - Live filter cycling (`Ctrl-f`): `word → line → url → osc8 → path → quote → s-quote → all` (starts on `word`, like `extrakto`). The `osc8` filter searches terminal hyperlinks by visible label or destination; copy and paste use the destination.
   - Live scope toggling (`Ctrl-g`): `window` (visible screen of each terminal pane in the active window) ↔ `scrollback` (bounded terminal history).
   - `Shift-Tab` multi-select, `Enter` paste into the originally focused pane, `Tab` copy to clipboard. Multiline paste requires bracketed paste support in the receiving program; otherwise use `Tab` to copy.
 
@@ -123,7 +123,7 @@ Unknown option names in `setup(opts)`, `opts.extract`, or `opts.keys` raise a co
 | --- | --- |
 | `grapple_hints` | Viewport hints overlay across all visible terminal panes in the active window |
 | `grapple_leap` | 2-char smartcase leap overlay across all visible terminal panes in the active window |
-| `grapple_extract` | Fuzzy extract popup (accepts `{ filter = "word" \| "line" \| "url" \| "path" \| "quote" \| "s-quote" \| "all", scope = "window" \| "scrollback" }`) |
+| `grapple_extract` | Fuzzy extract popup (accepts `{ filter = "word" \| "line" \| "url" \| "osc8" \| "path" \| "quote" \| "s-quote" \| "all", scope = "window" \| "scrollback" }`) |
 
 ## Development
 

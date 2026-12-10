@@ -1,6 +1,7 @@
 mod actions;
 mod extract;
 mod hints;
+mod hyperlinks;
 mod patterns;
 mod rex;
 mod screen;
@@ -15,7 +16,7 @@ use std::process;
 
 fn usage() {
     eprintln!(
-        "rex-grapple {}\n\nUSAGE:\n  rex-grapple hints   --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple leap    --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple extract --session S --block B [--filter word|line|url|path|quote|s-quote|all] [--scope window|scrollback] [--zoomed]\n  rex-grapple emit    --state FILE [--next-filter] [--next-scope] [--prompt]\n  rex-grapple version",
+        "rex-grapple {}\n\nUSAGE:\n  rex-grapple hints   --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple leap    --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple extract --session S --block B [--filter word|line|url|osc8|path|quote|s-quote|all] [--scope window|scrollback] [--zoomed]\n  rex-grapple emit    --state FILE [--next-filter] [--next-scope] [--prompt]\n  rex-grapple version",
         env!("CARGO_PKG_VERSION")
     );
 }

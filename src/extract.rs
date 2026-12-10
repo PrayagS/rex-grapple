@@ -1,7 +1,9 @@
 use crate::actions::copy_to_clipboard;
+use crate::hyperlinks::extract_hyperlinks;
 use crate::patterns::{extract_items, FilterKind};
 use crate::rex::RexClient;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -54,8 +56,8 @@ impl ExtractState {
         format!("extract [{} | {}]> ", self.filter.name(), self.scope.name())
     }
 
-    fn load_scope_text(&self) -> Result<String, String> {
-        let cache_file = Path::new(&self.cache_dir).join(format!("{}.txt", self.scope.name()));
+    fn load_scope_text(&self, format: &str) -> Result<String, String> {
+        let cache_file = Path::new(&self.cache_dir).join(format!("{}.{format}", self.scope.name()));
         if let Ok(cached) = fs::read_to_string(&cache_file) {
             return Ok(cached);
         }
@@ -76,11 +78,15 @@ impl ExtractState {
         let mut combined = String::new();
         for bid in blocks.iter().rev() {
             let capture = match self.scope {
-                GrabScope::Window => rex.block_format_active(bid, "text"),
-                GrabScope::Scrollback => rex.block_format(bid, "text", true, 262_144, true),
+                GrabScope::Window => rex.block_format_active(bid, format),
+                GrabScope::Scrollback => rex.block_format(bid, format, true, 262_144, true),
             };
             if let Ok(t) = capture {
                 combined.push_str(&t);
+                if format == "vt" {
+                    // Do not let a link at the end of one capture span another pane.
+                    combined.push_str("\x1b]8;;\x1b\\");
+                }
                 combined.push('\n');
             }
         }
@@ -91,24 +97,51 @@ impl ExtractState {
     }
 
     fn emit_candidates(&self) -> Result<String, String> {
-        let text = self.load_scope_text()?;
-        let items = extract_items(&text, self.filter);
         let mut out = String::new();
-        for it in items {
-            let tag = if it.is_alt {
-                format!("{}:alt", it.kind.label())
-            } else {
-                it.kind.label().to_string()
-            };
-            // Tab-delimited: col 1 = raw token, col 2 = dim ANSI filter badge
-            out.push_str(&it.text);
-            out.push('\t');
-            out.push_str("\x1b[90m[");
-            out.push_str(&tag);
-            out.push_str("]\x1b[0m\n");
+        if self.filter == FilterKind::Osc8 {
+            let mut seen = HashSet::new();
+            for link in extract_hyperlinks(&self.load_scope_text("vt")?) {
+                if !seen.insert((link.label.clone(), link.target.clone())) {
+                    continue;
+                }
+                let display = if link.label == link.target {
+                    link.label
+                } else {
+                    format!("{} · {}", link.label, link.target)
+                };
+                append_candidate(&mut out, &display, "osc8", &link.target)?;
+            }
+        } else {
+            for it in extract_items(&self.load_scope_text("text")?, self.filter) {
+                let tag = if it.is_alt {
+                    format!("{}:alt", it.kind.label())
+                } else {
+                    it.kind.label().to_string()
+                };
+                append_candidate(&mut out, &it.text, &tag, &it.text)?;
+            }
         }
         Ok(out)
     }
+}
+
+// fzf displays/searches field 1 and returns the untransformed row. The JSON
+// value in field 2 preserves delimiters and differs from the label for OSC 8.
+fn append_candidate(out: &mut String, display: &str, tag: &str, value: &str) -> Result<(), String> {
+    out.extend(
+        display
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c }),
+    );
+    out.push_str(&format!(" \x1b[90m[{tag}]\x1b[0m\t"));
+    out.push_str(&serde_json::to_string(value).map_err(|e| e.to_string())?);
+    out.push('\n');
+    Ok(())
+}
+
+fn candidate_value(row: &str) -> Result<String, String> {
+    let (_, value) = row.split_once('\t').ok_or("missing picker value")?;
+    serde_json::from_str(value).map_err(|e| e.to_string())
 }
 
 pub fn run_emit(
@@ -196,7 +229,8 @@ pub fn run_extract(
             "--no-sort",
             "--multi",
             "--delimiter=\t",
-            "--with-nth=1,2",
+            "--with-nth=1",
+            "--nth=1",
             "--expect=enter,tab",
             "--prompt",
             &state.prompt(),
@@ -250,10 +284,10 @@ pub fn run_extract(
         let stdout = String::from_utf8_lossy(&output.stdout);
         let mut lines = stdout.lines();
         let key = lines.next().unwrap_or("enter").trim();
-        let picks: Vec<&str> = lines
-            .filter_map(|l| l.split('\t').next())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let picks = lines
+            .filter(|line| !line.is_empty())
+            .map(candidate_value)
+            .collect::<Result<Vec<_>, _>>()?;
 
         if !picks.is_empty() {
             let sep = if final_filter == FilterKind::Line {
@@ -279,4 +313,27 @@ pub fn run_extract(
 
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fzf_row_keeps_the_target_separate_from_display() {
+        let mut row = String::new();
+        append_candidate(&mut row, "visible\tlabel", "osc8", "https://example.org/a").unwrap();
+        assert!(row.starts_with("visible label "));
+        assert_eq!(
+            candidate_value(row.trim_end()).unwrap(),
+            "https://example.org/a"
+        );
+    }
+
+    #[test]
+    fn fzf_row_round_trips_tabs_in_line_picks() {
+        let mut row = String::new();
+        append_candidate(&mut row, "one\ttwo", "line", "one\ttwo").unwrap();
+        assert_eq!(candidate_value(row.trim_end()).unwrap(), "one\ttwo");
+    }
 }
