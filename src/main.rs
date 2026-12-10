@@ -6,7 +6,7 @@ mod patterns;
 mod rex;
 mod screen;
 
-use extract::{run_emit, run_extract, GrabScope};
+use extract::{run_emit, run_extract, ExtractConfig, GrabScope};
 use hints::{run_hints, HintMode, HintsConfig};
 use patterns::FilterKind;
 use rex::RexClient;
@@ -16,7 +16,7 @@ use std::process;
 
 fn usage() {
     eprintln!(
-        "rex-grapple {}\n\nUSAGE:\n  rex-grapple hints   --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple leap    --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple extract --session S --block B [--filter word|line|url|osc8|path|quote|s-quote|all] [--scope window|scrollback] [--zoomed]\n  rex-grapple emit    --state FILE [--next-filter] [--next-scope] [--prompt]\n  rex-grapple version",
+        "rex-grapple {}\n\nUSAGE:\n  rex-grapple hints   --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple leap    --session S --block B [--client C] [--cwd DIR] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple extract --session S --block B [--filter word|line|url|osc8|path|quote|s-quote|all] [--scope window|scrollback] [--viewer V] [--editor ED] [--zoomed]\n  rex-grapple emit    --state FILE [--next-filter] [--next-scope] [--prompt]\n  rex-grapple version",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -92,7 +92,16 @@ fn main() {
                 .unwrap_or(GrabScope::Window);
             let zoomed = has_flag(&args, "--zoomed");
             let rex = RexClient::new(session, block);
-            run_extract(&rex, filter, scope, zoomed)
+            run_extract(
+                &rex,
+                ExtractConfig {
+                    filter,
+                    scope,
+                    zoomed,
+                    viewer: flag_val(&args, "--viewer"),
+                    editor: flag_val(&args, "--editor").unwrap_or_default(),
+                },
+            )
         }
         "emit" => {
             let Some(state) = flag_val(&args, "--state") else {

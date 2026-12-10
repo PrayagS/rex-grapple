@@ -204,16 +204,16 @@ function M.setup(opts)
 			end
 			cmd[#cmd + 1] = "--cwd"
 			cmd[#cmd + 1] = cwd
-			if editor ~= "" then
-				cmd[#cmd + 1] = "--editor"
-				cmd[#cmd + 1] = editor
-			end
-			if ctx.server then
-				local url = own_tailscale_url(rex_bin)
-				if url then
-					cmd[#cmd + 1] = "--viewer"
-					cmd[#cmd + 1] = url
-				end
+		end
+		if editor ~= "" then
+			cmd[#cmd + 1] = "--editor"
+			cmd[#cmd + 1] = editor
+		end
+		if ctx.server then
+			local url = own_tailscale_url(rex_bin)
+			if url then
+				cmd[#cmd + 1] = "--viewer"
+				cmd[#cmd + 1] = url
 			end
 		end
 		if zoomed then
@@ -277,7 +277,7 @@ function M.setup(opts)
 	rex.action({
 		name = "grapple_extract",
 		title = "Grapple: Fuzzy Extract…",
-		description = "Floating fzf popup over window terminal output with live Ctrl-f filters, Ctrl-g window/scrollback toggle, Shift-Tab multi-select.",
+		description = "Fuzzy-pick terminal text to copy, paste, open, or edit. Ctrl-f changes filter; Ctrl-g toggles window/scrollback.",
 		keywords = "extract extrakto fzf fuzzy copy insert url path window scrollback",
 		args = { filter = "string?", scope = "string?" },
 		run = function(ctx, args)

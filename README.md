@@ -27,6 +27,7 @@ All three operations work across every visible terminal pane in the active windo
   - Live filter cycling (`Ctrl-f`): `word → line → url → osc8 → path → quote → s-quote → all` (starts on `word`, like `extrakto`). The `osc8` filter searches terminal hyperlinks by visible label or destination; copy and paste use the destination.
   - Live scope toggling (`Ctrl-g`): `window` (visible screen of each terminal pane in the active window) ↔ `scrollback` (bounded terminal history).
   - `Shift-Tab` multi-select, `Enter` paste into the originally focused pane, `Tab` copy to clipboard. Multiline paste requires bracketed paste support in the receiving program; otherwise use `Tab` to copy.
+  - `Ctrl-O` opens one HTTP(S) link or file path; `Ctrl-E` opens one file in the configured editor. Relative paths resolve from the pane that produced the result; identical relative paths from different panes are listed separately.
 
 ## Requirements
 

@@ -1,6 +1,6 @@
-use crate::actions::copy_to_clipboard;
+use crate::actions::{copy_to_clipboard, execute_action, ActionContext, PickAction};
 use crate::hyperlinks::extract_hyperlinks;
-use crate::patterns::{extract_items, FilterKind};
+use crate::patterns::{extract_items, FilterKind, TokenKind};
 use crate::rex::RexClient;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -51,15 +51,37 @@ struct ExtractState {
     cache_dir: String,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+struct PaneCapture {
+    block: String,
+    text: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Candidate {
+    value: String,
+    kind: TokenKind,
+    block: String,
+}
+
+pub struct ExtractConfig {
+    pub filter: FilterKind,
+    pub scope: GrabScope,
+    pub zoomed: bool,
+    pub editor: String,
+    pub viewer: Option<String>,
+}
+
 impl ExtractState {
     fn prompt(&self) -> String {
         format!("extract [{} | {}]> ", self.filter.name(), self.scope.name())
     }
 
-    fn load_scope_text(&self, format: &str) -> Result<String, String> {
-        let cache_file = Path::new(&self.cache_dir).join(format!("{}.{format}", self.scope.name()));
-        if let Ok(cached) = fs::read_to_string(&cache_file) {
-            return Ok(cached);
+    fn load_scope(&self, format: &str) -> Result<Vec<PaneCapture>, String> {
+        let cache_file =
+            Path::new(&self.cache_dir).join(format!("{}.{format}.json", self.scope.name()));
+        if let Ok(cached) = fs::read(&cache_file) {
+            return serde_json::from_slice(&cached).map_err(|e| e.to_string());
         }
 
         let rex = RexClient {
@@ -73,35 +95,38 @@ impl ExtractState {
         } else {
             rex.active_window_terminal_blocks()?
         };
-        // Append the focused block last so `extract_items` (which walks lines in reverse)
-        // surfaces the focused pane's newest output at the top of fzf.
-        let mut combined = String::new();
-        for bid in blocks.iter().rev() {
+        let mut panes = Vec::new();
+        for block in blocks {
             let capture = match self.scope {
-                GrabScope::Window => rex.block_format_active(bid, format),
-                GrabScope::Scrollback => rex.block_format(bid, format, true, 262_144, true),
+                GrabScope::Window => rex.block_format_active(&block, format),
+                GrabScope::Scrollback => rex.block_format(&block, format, true, 262_144, true),
             };
-            if let Ok(t) = capture {
-                combined.push_str(&t);
-                if format == "vt" {
-                    // Do not let a link at the end of one capture span another pane.
-                    combined.push_str("\x1b]8;;\x1b\\");
-                }
-                combined.push('\n');
+            if let Ok(text) = capture {
+                panes.push(PaneCapture { block, text });
             }
         }
-        let text = combined;
-
-        let _ = fs::write(&cache_file, &text);
-        Ok(text)
+        let cached = serde_json::to_vec(&panes).map_err(|e| e.to_string())?;
+        let _ = fs::write(&cache_file, cached);
+        Ok(panes)
     }
 
     fn emit_candidates(&self) -> Result<String, String> {
-        let mut out = String::new();
-        if self.filter == FilterKind::Osc8 {
-            let mut seen = HashSet::new();
-            for link in extract_hyperlinks(&self.load_scope_text("vt")?) {
-                if !seen.insert((link.label.clone(), link.target.clone())) {
+        let format = if self.filter == FilterKind::Osc8 {
+            "vt"
+        } else {
+            "text"
+        };
+        build_candidates(&self.load_scope(format)?, self.filter)
+    }
+}
+
+fn build_candidates(panes: &[PaneCapture], filter: FilterKind) -> Result<String, String> {
+    let mut out = String::new();
+    let mut seen = HashSet::new();
+    for (index, pane) in panes.iter().enumerate() {
+        if filter == FilterKind::Osc8 {
+            for link in extract_hyperlinks(&pane.text) {
+                if !seen.insert((link.label.clone(), Some(link.target.clone()))) {
                     continue;
                 }
                 let display = if link.label == link.target {
@@ -109,39 +134,78 @@ impl ExtractState {
                 } else {
                     format!("{} · {}", link.label, link.target)
                 };
-                append_candidate(&mut out, &display, "osc8", &link.target)?;
-            }
-        } else {
-            for it in extract_items(&self.load_scope_text("text")?, self.filter) {
-                let tag = if it.is_alt {
-                    format!("{}:alt", it.kind.label())
-                } else {
-                    it.kind.label().to_string()
+                let pick = Candidate {
+                    value: link.target,
+                    kind: TokenKind::Url,
+                    block: pane.block.clone(),
                 };
-                append_candidate(&mut out, &it.text, &tag, &it.text)?;
+                append_candidate(&mut out, &display, "osc8", &pick)?;
             }
+            continue;
         }
-        Ok(out)
+        for it in extract_items(&pane.text, filter) {
+            // Identical paths in different panes can resolve to different files.
+            let distinct_path = it.kind == TokenKind::Path
+                && !Path::new(&it.text).is_absolute()
+                && !it.text.starts_with("~/");
+            let origin = distinct_path.then(|| pane.block.clone());
+            if !seen.insert((it.text.clone(), origin)) {
+                continue;
+            }
+            let tag = if distinct_path && panes.len() > 1 {
+                format!("path · pane {}", index + 1)
+            } else if it.is_alt {
+                format!("{}:alt", it.kind.label())
+            } else {
+                it.kind.label().to_string()
+            };
+            let pick = Candidate {
+                value: it.text,
+                kind: it.kind,
+                block: pane.block.clone(),
+            };
+            append_candidate(&mut out, &pick.value, &tag, &pick)?;
+        }
     }
+    Ok(out)
 }
 
 // fzf displays/searches field 1 and returns the untransformed row. The JSON
 // value in field 2 preserves delimiters and differs from the label for OSC 8.
-fn append_candidate(out: &mut String, display: &str, tag: &str, value: &str) -> Result<(), String> {
+fn append_candidate(
+    out: &mut String,
+    display: &str,
+    tag: &str,
+    pick: &Candidate,
+) -> Result<(), String> {
     out.extend(
         display
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c }),
     );
     out.push_str(&format!(" \x1b[90m[{tag}]\x1b[0m\t"));
-    out.push_str(&serde_json::to_string(value).map_err(|e| e.to_string())?);
+    out.push_str(&serde_json::to_string(pick).map_err(|e| e.to_string())?);
     out.push('\n');
     Ok(())
 }
 
-fn candidate_value(row: &str) -> Result<String, String> {
+fn parse_candidate(row: &str) -> Result<Candidate, String> {
     let (_, value) = row.split_once('\t').ok_or("missing picker value")?;
     serde_json::from_str(value).map_err(|e| e.to_string())
+}
+
+fn target_action(key: &str, pick: &Candidate) -> Result<PickAction, String> {
+    match (key, pick.kind) {
+        ("ctrl-o", TokenKind::Path) => Ok(PickAction::Open),
+        ("ctrl-o", TokenKind::Url)
+            if pick.value.starts_with("https://") || pick.value.starts_with("http://") =>
+        {
+            Ok(PickAction::Open)
+        }
+        ("ctrl-e", TokenKind::Path) => Ok(PickAction::Edit),
+        ("ctrl-o", _) => Err("Open needs a file path or an HTTP(S) link".into()),
+        _ => Err("Edit needs a file path".into()),
+    }
 }
 
 pub fn run_emit(
@@ -176,12 +240,14 @@ pub fn run_emit(
     Ok(())
 }
 
-pub fn run_extract(
-    rex: &RexClient,
-    filter: FilterKind,
-    scope: GrabScope,
-    zoomed: bool,
-) -> Result<(), String> {
+pub fn run_extract(rex: &RexClient, config: ExtractConfig) -> Result<(), String> {
+    let ExtractConfig {
+        filter,
+        scope,
+        zoomed,
+        editor,
+        viewer,
+    } = config;
     let fzf_bin = env::var("FZF_BIN")
         .ok()
         .filter(|s| !s.is_empty())
@@ -231,11 +297,11 @@ pub fn run_extract(
             "--delimiter=\t",
             "--with-nth=1",
             "--nth=1",
-            "--expect=enter,tab",
+            "--expect=enter,tab,ctrl-o,ctrl-e",
             "--prompt",
             &state.prompt(),
             "--header",
-            "Enter: insert · Tab: copy · Shift-Tab: multi · Ctrl-f: filter · Ctrl-g: scope",
+            "Enter: paste · Tab: copy · Shift-Tab: multi\nCtrl-o: open · Ctrl-e: edit · Ctrl-f: filter · Ctrl-g: scope",
             "--bind",
             "shift-tab:toggle+down",
             "--bind",
@@ -286,16 +352,52 @@ pub fn run_extract(
         let key = lines.next().unwrap_or("enter").trim();
         let picks = lines
             .filter(|line| !line.is_empty())
-            .map(candidate_value)
+            .map(parse_candidate)
             .collect::<Result<Vec<_>, _>>()?;
 
-        if !picks.is_empty() {
+        if matches!(key, "ctrl-o" | "ctrl-e") {
+            let [pick] = picks.as_slice() else {
+                return Err("Open and Edit need exactly one selected result".into());
+            };
+            let action = target_action(key, pick)?;
+            let cwd = if pick.kind == TokenKind::Path {
+                let cwd = rex.block_cwd(&pick.block);
+                if cwd.is_none()
+                    && !Path::new(&pick.value).is_absolute()
+                    && !pick.value.starts_with("~/")
+                {
+                    return Err(
+                        "cannot resolve a relative file path without its pane's working directory"
+                            .into(),
+                    );
+                }
+                cwd
+            } else {
+                None
+            };
+            let ctx = ActionContext {
+                rex,
+                target_block: &pick.block,
+                client: None,
+                cwd: cwd.as_deref(),
+                viewer: viewer.as_deref(),
+                editor: &editor,
+                zoomed,
+            };
+            if execute_action(action, &pick.value, pick.kind, 0, 0, &ctx)? {
+                return Ok(());
+            }
+        } else if !picks.is_empty() {
             let sep = if final_filter == FilterKind::Line {
                 "\n"
             } else {
                 " "
             };
-            let joined = picks.join(sep);
+            let joined = picks
+                .into_iter()
+                .map(|pick| pick.value)
+                .collect::<Vec<_>>()
+                .join(sep);
             if key == "tab" {
                 copy_to_clipboard(&joined);
             } else {
@@ -319,21 +421,73 @@ fn shell_quote(s: &str) -> String {
 mod tests {
     use super::*;
 
+    fn candidate(value: &str, kind: TokenKind) -> Candidate {
+        Candidate {
+            value: value.into(),
+            kind,
+            block: "b1".into(),
+        }
+    }
+
     #[test]
     fn fzf_row_keeps_the_target_separate_from_display() {
         let mut row = String::new();
-        append_candidate(&mut row, "visible\tlabel", "osc8", "https://example.org/a").unwrap();
+        let pick = candidate("https://example.org/a", TokenKind::Url);
+        append_candidate(&mut row, "visible\tlabel", "osc8", &pick).unwrap();
         assert!(row.starts_with("visible label "));
-        assert_eq!(
-            candidate_value(row.trim_end()).unwrap(),
-            "https://example.org/a"
-        );
+        let decoded = parse_candidate(row.trim_end()).unwrap();
+        assert_eq!(decoded.value, pick.value);
+        assert_eq!(decoded.block, pick.block);
+        assert_eq!(target_action("ctrl-o", &decoded), Ok(PickAction::Open));
     }
 
     #[test]
     fn fzf_row_round_trips_tabs_in_line_picks() {
         let mut row = String::new();
-        append_candidate(&mut row, "one\ttwo", "line", "one\ttwo").unwrap();
-        assert_eq!(candidate_value(row.trim_end()).unwrap(), "one\ttwo");
+        append_candidate(
+            &mut row,
+            "one\ttwo",
+            "line",
+            &candidate("one\ttwo", TokenKind::Line),
+        )
+        .unwrap();
+        assert_eq!(parse_candidate(row.trim_end()).unwrap().value, "one\ttwo");
+    }
+
+    #[test]
+    fn relative_paths_keep_their_distinct_source_panes() {
+        let panes = ["focused", "neighbor"].map(|block| PaneCapture {
+            block: block.into(),
+            text: "src/main.rs:12:4\n/tmp/shared.txt".into(),
+        });
+        let rows = build_candidates(&panes, FilterKind::Path).unwrap();
+        let picks = rows
+            .lines()
+            .map(|row| parse_candidate(row).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(picks.len(), 3);
+        let relative = picks
+            .iter()
+            .filter(|pick| pick.value.starts_with("src/"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            relative
+                .iter()
+                .map(|pick| pick.block.as_str())
+                .collect::<Vec<_>>(),
+            ["focused", "neighbor"]
+        );
+        assert_eq!(target_action("ctrl-e", relative[1]), Ok(PickAction::Edit));
+        assert!(rows.contains("path · pane 2"));
+    }
+
+    #[test]
+    fn only_explicit_file_paths_and_http_links_can_be_opened() {
+        assert!(target_action("ctrl-o", &candidate("example.org", TokenKind::Url)).is_err());
+        assert!(target_action("ctrl-o", &candidate("file:///etc/hosts", TokenKind::Url)).is_err());
+        assert!(
+            target_action("ctrl-e", &candidate("https://example.org", TokenKind::Url)).is_err()
+        );
+        assert!(target_action("ctrl-o", &candidate("plain words", TokenKind::Line)).is_err());
     }
 }
