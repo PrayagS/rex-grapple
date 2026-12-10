@@ -25,7 +25,7 @@ All three operations work across every visible terminal pane in the active windo
 - **`grapple_leap` (2-Char Smartcase Leap)** — Type any 2 characters (case-insensitive unless either char is uppercase) to hint every match across the active window. Selecting a hint highlights the containing token and overlays the matched starting character so you can jump straight there in copy mode (`j` / `Enter`) or act on the token (`c`, `o`, `e`, `t`, `p`).
 - **`grapple_extract` (Fuzzy Extract)** — Configurable floating `fzf` popup over terminal output across the active window (focused pane's newest output first):
   - Live filter cycling (`Ctrl-f`): `word → line → url → path → quote → s-quote → all` (starts on `word`, like `extrakto`).
-  - Live scope toggling (`Ctrl-g`): `window` (recent output across all terminal panes in the active window) ↔ `scrollback` (deep scrollback across all terminal panes in the active window).
+  - Live scope toggling (`Ctrl-g`): `window` (visible screen of each terminal pane in the active window) ↔ `scrollback` (bounded terminal history).
   - `Shift-Tab` multi-select, `Enter` paste into the originally focused pane, `Tab` copy to clipboard. Multiline paste requires bracketed paste support in the receiving program; otherwise use `Tab` to copy.
 
 ## Requirements

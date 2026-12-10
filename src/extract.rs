@@ -45,6 +45,7 @@ struct ExtractState {
     rex_bin: String,
     filter: FilterKind,
     scope: GrabScope,
+    zoomed: bool,
     cache_dir: String,
 }
 
@@ -65,16 +66,20 @@ impl ExtractState {
             block: self.block.clone(),
         };
 
-        let (max_bytes, include_scrollback) = match self.scope {
-            GrabScope::Window => (131_072, false),
-            GrabScope::Scrollback => (262_144, true),
+        let blocks = if self.zoomed {
+            vec![self.block.clone()]
+        } else {
+            rex.active_window_terminal_blocks()?
         };
-        let blocks = rex.active_window_terminal_blocks()?;
         // Append the focused block last so `extract_items` (which walks lines in reverse)
         // surfaces the focused pane's newest output at the top of fzf.
         let mut combined = String::new();
         for bid in blocks.iter().rev() {
-            if let Ok(t) = rex.block_format(bid, "text", true, max_bytes, include_scrollback) {
+            let capture = match self.scope {
+                GrabScope::Window => rex.block_format_active(bid, "text"),
+                GrabScope::Scrollback => rex.block_format(bid, "text", true, 262_144, true),
+            };
+            if let Ok(t) = capture {
                 combined.push_str(&t);
                 combined.push('\n');
             }
@@ -164,6 +169,7 @@ pub fn run_extract(
         rex_bin: rex.bin.to_string_lossy().to_string(),
         filter,
         scope,
+        zoomed,
         cache_dir: cache_dir.to_string_lossy().to_string(),
     };
     fs::write(

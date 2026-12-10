@@ -121,7 +121,21 @@ impl RexClient {
         if max_bytes > 0 {
             req["max_bytes"] = json!(max_bytes);
         }
-        let v = self.block_call(block_id, "format", &req)?;
+        self.read_format(block_id, &req, follow_blobs)
+    }
+
+    /// Capture the live screen, excluding scrollback even in a long-running pane.
+    pub fn block_format_active(&self, block_id: &str, format: &str) -> Result<String, String> {
+        self.read_format(block_id, &active_format_request(format), true)
+    }
+
+    fn read_format(
+        &self,
+        block_id: &str,
+        req: &Value,
+        follow_blobs: bool,
+    ) -> Result<String, String> {
+        let v = self.block_call(block_id, "format", req)?;
         let resp: FormatResp = serde_json::from_value(v).map_err(|e| e.to_string())?;
         let mut content = resp.content;
 
@@ -309,6 +323,15 @@ fn build_run_action_args(
     out
 }
 
+fn active_format_request(format: &str) -> Value {
+    json!({
+        "format": format,
+        "unwrap": true,
+        "max_bytes": 131_072,
+        "area": { "from": { "tag": "active", "x": 0, "y": 0 } },
+    })
+}
+
 fn paste_payload(data: &str, modes: Option<&Value>) -> Result<Value, String> {
     // Without bracketed paste, Rex converts each newline into an Enter key.
     let bracketed = modes
@@ -435,6 +458,16 @@ fn extract_layer_panes(view: &Value, source_block: &str) -> Vec<WindowPane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_format_range_starts_at_the_active_screen_not_history() {
+        let request = active_format_request("text");
+        assert_eq!(
+            request["area"],
+            json!({"from": {"tag": "active", "x": 0, "y": 0}})
+        );
+        assert_eq!(request["unwrap"], true);
+    }
 
     #[test]
     fn pastes_without_a_submit_key_and_guards_multiline_input() {
