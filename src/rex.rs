@@ -22,18 +22,15 @@ pub struct RexClient {
 #[derive(Debug, Deserialize)]
 struct FormatResp {
     content: String,
-    #[serde(default)]
     id: Option<u64>,
-    #[serde(default)]
-    eof: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
 struct BlobResp {
+    #[serde(alias = "content")]
+    data: String,
     #[serde(default)]
-    content: String,
-    #[serde(default)]
-    eof: Option<bool>,
+    eof: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,8 +101,7 @@ impl RexClient {
         Ok((resp.rows, resp.columns))
     }
 
-    /// Reads block output via `format`. If `full` is true and the server paginates,
-    /// follows `blob_read` chunks up to `max_total_bytes`.
+    /// Reads block output via `format`, optionally following paginated blobs up to 2 MiB.
     pub fn block_format(
         &self,
         block_id: &str,
@@ -136,33 +132,18 @@ impl RexClient {
         follow_blobs: bool,
     ) -> Result<String, String> {
         let v = self.block_call(block_id, "format", req)?;
-        let resp: FormatResp = serde_json::from_value(v).map_err(|e| e.to_string())?;
-        let mut content = resp.content;
-
-        if follow_blobs && resp.eof == Some(false) {
-            if let Some(blob_id) = resp.id {
-                let mut offset = content.len();
-                let hard_cap = 2 * 1024 * 1024; // 2 MiB safety cap
-                while offset < hard_cap {
-                    let chunk_v = self.block_call(
-                        block_id,
-                        "blob_read",
-                        &json!({ "id": blob_id, "offset": offset, "max_bytes": 131072 }),
-                    )?;
-                    let chunk: BlobResp =
-                        serde_json::from_value(chunk_v).map_err(|e| e.to_string())?;
-                    if chunk.content.is_empty() {
-                        break;
-                    }
-                    offset += chunk.content.len();
-                    content.push_str(&chunk.content);
-                    if chunk.eof == Some(true) {
-                        break;
-                    }
-                }
-            }
+        let response: FormatResp = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        if !follow_blobs {
+            return Ok(response.content);
         }
-        Ok(content)
+        collect_format_pages(response, |id, offset, max_bytes| {
+            let page = self.block_call(
+                block_id,
+                "blob_read",
+                &json!({ "id": id, "offset": offset, "max_bytes": max_bytes }),
+            )?;
+            serde_json::from_value(page).map_err(|e| e.to_string())
+        })
     }
 
     pub fn block_paste(&self, block_id: &str, data: &str) -> Result<(), String> {
@@ -323,6 +304,35 @@ fn build_run_action_args(
     out
 }
 
+fn collect_format_pages(
+    FormatResp { mut content, id }: FormatResp,
+    mut read_page: impl FnMut(u64, usize, usize) -> Result<BlobResp, String>,
+) -> Result<String, String> {
+    const LIMIT: usize = 2 * 1024 * 1024;
+    let Some(id) = id else { return Ok(content) };
+    // An id signifies a partial response. Current Rex omits `eof` in that response.
+    while content.len() < LIMIT {
+        let budget = (LIMIT - content.len()).min(131_072);
+        let page = read_page(id, content.len(), budget)?;
+        if page.data.is_empty() {
+            break;
+        }
+        if page.data.len() > LIMIT - content.len() {
+            let mut end = LIMIT - content.len();
+            while !page.data.is_char_boundary(end) {
+                end -= 1;
+            }
+            content.push_str(&page.data[..end]);
+            break;
+        }
+        content.push_str(&page.data);
+        if page.eof {
+            break;
+        }
+    }
+    Ok(content)
+}
+
 fn active_format_request(format: &str) -> Value {
     json!({
         "format": format,
@@ -458,6 +468,29 @@ fn extract_layer_panes(view: &Value, source_block: &str) -> Vec<WindowPane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follows_current_rex_blob_pages_using_utf8_byte_offsets() {
+        let first =
+            serde_json::from_value(json!({"content": "💡\n", "id": 7, "total": 9})).unwrap();
+        let mut offsets = Vec::new();
+        let text = collect_format_pages(first, |id, offset, _| {
+            assert_eq!(id, 7);
+            offsets.push(offset);
+            let (data, eof) = if offset == 5 {
+                ("é", false)
+            } else {
+                ("ok", true)
+            };
+            Ok(
+                serde_json::from_value(json!({"id": id, "data": data, "total": 9, "eof": eof}))
+                    .unwrap(),
+            )
+        })
+        .unwrap();
+        assert_eq!(offsets, [5, 7]);
+        assert_eq!(text, "💡\néok");
+    }
 
     #[test]
     fn live_format_range_starts_at_the_active_screen_not_history() {
